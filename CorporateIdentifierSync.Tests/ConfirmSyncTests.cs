@@ -71,6 +71,23 @@ public class ConfirmSyncTests
 
     private sealed class StubDbService : ICosmosDbService
     {
+        public SystemSettings Settings { get; set; } = new()
+            { MaxCorpIdsAllowed = 10000, CorpIdWarningThresholdPercent = 90 };
+        public int SettingsReadCount { get; private set; }
+        public Exception? SettingsException { get; set; }
+
+        public Task<int> GetMaxCorpIdsAllowedAsync() => throw new NotImplementedException();
+
+        public Task<SystemSettings> GetSystemSettingsAsync()
+        {
+            SettingsReadCount++;
+            if (SettingsException is not null)
+            {
+                throw SettingsException;
+            }
+            return Task.FromResult(Settings);
+        }
+
         public CorpIDCounter Counter { get; set; } = new CorpIDCounter(0);
 
         public Func<Task<List<string>>> OnGetSyncingDeviceTags { get; set; }
@@ -213,14 +230,9 @@ public class ConfirmSyncTests
         return db;
     }
 
-    private static void SetSyncEnabled(
-        bool syncEnabled = true,
-        int syncIntervalHours = 24,
-        int maxCorpIds = 10000)
+    private static void SetSyncEnabled(bool syncEnabled = true)
     {
         Environment.SetEnvironmentVariable("EnableCorpIDSync", syncEnabled.ToString().ToLower());
-        Environment.SetEnvironmentVariable("SyncIntervalHours", syncIntervalHours.ToString());
-        Environment.SetEnvironmentVariable("MAX_CORPIDS_ALLOWED", maxCorpIds.ToString());
     }
 
     private static void ClearEnvVars()
@@ -336,76 +348,33 @@ public class ConfirmSyncTests
         finally { ClearEnvVars(); }
     }
 
-    /// <summary>
-    /// Verifies that <see cref="ConfirmSync.GetEnvironmentVariables"/> logs an error when
-    /// the <c>SyncIntervalHours</c> environment variable is not set.
-    /// </summary>
-    [Fact]
-    public void GetEnvironmentVariables_WhenSyncIntervalHoursNotSet_LogsError()
-    {
-        // Arrange
-        ClearEnvVars();
-        var logFactory = new RecordingLoggerFactory();
-        var sut = CreateSut(loggerFactory: logFactory);
-
-        // Act
-        sut.GetEnvironmentVariables();
-
-        // Assert
-        var errors = logFactory.Logger.Logs
-            .Where(l => l.Level == LogLevel.Error)
-            .Select(l => l.Message)
-            .ToList();
-
-        Assert.Contains(errors, m => m.Contains("SyncIntervalHours is not set or not a valid integer"));
-    }
-
-    /// <summary>
-    /// Verifies that <see cref="ConfirmSync.GetEnvironmentVariables"/> logs an error when
-    /// the <c>SyncIntervalHours</c> environment variable is set to a non-integer string.
-    /// </summary>
     [Theory]
-    [InlineData(null)]
-    [InlineData("not-a-number")]
-    public void GetEnvironmentVariables_WhenSyncIntervalHoursInvalid_LogsError(string? value)
+    [InlineData(0)]
+    [InlineData(48)]
+    public async Task Run_WhenConfirmSyncIntervalChanges_UsesLatestDatabaseCutoff(int updatedHours)
     {
-        Environment.SetEnvironmentVariable("SyncIntervalHours", value);
-        var logFactory = new RecordingLoggerFactory();
-        var sut = CreateSut(loggerFactory: logFactory);
+        SetSyncEnabled();
+        Environment.SetEnvironmentVariable("SyncIntervalHours", "999");
+        var db = MakeSyncDb();
+        var cutoffs = new List<DateTime>();
+        db.OnGetSyncedDevicesSyncedBefore = cutoff =>
+        {
+            cutoffs.Add(cutoff);
+            return Task.FromResult(new List<Device>());
+        };
+        var sut = CreateSut(db: db);
         try
         {
-            sut.GetEnvironmentVariables();
-            Assert.Contains(
-                logFactory.Logger.Logs.Where(l => l.Level == LogLevel.Error).Select(l => l.Message).ToList(),
-                m => m.Contains("SyncIntervalHours is not set or not a valid integer"));
-        }
-        finally { ClearEnvVars(); }
-    }
+            var beforeFirstRun = DateTime.UtcNow;
+            await sut.Run(new TimerInfo());
+            Assert.InRange(cutoffs[0], beforeFirstRun.AddHours(-24), DateTime.UtcNow.AddHours(-24));
 
-    /// <summary>
-    /// Verifies that <see cref="ConfirmSync.GetEnvironmentVariables"/> logs an informational
-    /// message containing the configured value when <c>SyncIntervalHours</c> is a valid integer.
-    /// </summary>
-    [Fact]
-    public void GetEnvironmentVariables_WhenSyncIntervalHoursValid_LogsInfo()
-    {
-        // Arrange
-        Environment.SetEnvironmentVariable("SyncIntervalHours", "48");
-        var logFactory = new RecordingLoggerFactory();
-        var sut = CreateSut(loggerFactory: logFactory);
+            db.Settings.ConfirmSyncIntervalHours = updatedHours;
+            var beforeSecondRun = DateTime.UtcNow;
+            await sut.Run(new TimerInfo());
 
-        try
-        {
-            // Act
-            sut.GetEnvironmentVariables();
-
-            // Assert
-            var infos = logFactory.Logger.Logs
-                .Where(l => l.Level == LogLevel.Information)
-                .Select(l => l.Message)
-                .ToList();
-
-            Assert.Contains(infos, m => m.Contains("Using SyncIntervalHours: 48"));
+            Assert.InRange(cutoffs[1], beforeSecondRun.AddHours(-updatedHours), DateTime.UtcNow.AddHours(-updatedHours));
+            Assert.Equal(2, db.SettingsReadCount);
         }
         finally
         {
@@ -413,77 +382,25 @@ public class ConfirmSyncTests
         }
     }
 
-    /// <summary>
-    /// Verifies that <see cref="ConfirmSync.GetEnvironmentVariables"/> falls back to the default
-    /// of 10,000 and logs an error when <c>MAX_CORPIDS_ALLOWED</c> is not set.
-    /// </summary>
     [Fact]
-    public void GetEnvironmentVariables_WhenMaxCorpIDsNotSet_UsesDefaultAndLogsError()
+    public async Task Run_WhenSettingsChange_RefreshesCapacityFromDatabase()
     {
-        // Arrange
-        ClearEnvVars();
+        SetSyncEnabled();
+        Environment.SetEnvironmentVariable("MAX_CORPIDS_ALLOWED", "99999");
         var logFactory = new RecordingLoggerFactory();
-        var sut = CreateSut(loggerFactory: logFactory);
-
-        // Act
-        sut.GetEnvironmentVariables();
-
-        // Assert
-        var errors = logFactory.Logger.Logs
-            .Where(l => l.Level == LogLevel.Error)
-            .Select(l => l.Message)
-            .ToList();
-
-        Assert.Contains(errors, m => m.Contains("MAX_CORPIDS_ALLOWED is not set or invalid") && m.Contains("10000"));
-    }
-
-    /// <summary>
-    /// Verifies that <see cref="ConfirmSync.GetEnvironmentVariables"/> falls back to the default
-    /// of 10,000 and logs an error when <c>MAX_CORPIDS_ALLOWED</c> is set to an invalid string.
-    /// </summary>
-    [Theory]
-    [InlineData(null)]
-    [InlineData("bad-value")]
-    [InlineData("0")]
-    public void GetEnvironmentVariables_WhenMaxCorpIDsInvalid_UsesDefaultAndLogsError(string? value)
-    {
-        Environment.SetEnvironmentVariable("MAX_CORPIDS_ALLOWED", value);
-        var logFactory = new RecordingLoggerFactory();
-        var sut = CreateSut(loggerFactory: logFactory);
+        var db = MakeSyncDb();
+        db.Settings.MaxCorpIdsAllowed = 100;
+        var sut = CreateSut(loggerFactory: logFactory, db: db);
+        var capacityField = typeof(ConfirmSync).GetField("_MaxCorpIDsAllowed",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
         try
         {
-            sut.GetEnvironmentVariables();
-            Assert.Contains(
-                logFactory.Logger.Logs.Where(l => l.Level == LogLevel.Error).Select(l => l.Message).ToList(),
-                m => m.Contains("MAX_CORPIDS_ALLOWED is not set or invalid") && m.Contains("10000"));
-        }
-        finally { ClearEnvVars(); }
-    }
-
-    /// <summary>
-    /// Verifies that <see cref="ConfirmSync.GetEnvironmentVariables"/> falls back to the default
-    /// of 10,000 and logs an error when <c>MAX_CORPIDS_ALLOWED</c> is set to zero.
-    /// </summary>
-    [Fact]
-    public void GetEnvironmentVariables_WhenMaxCorpIDsIsZero_UsesDefaultAndLogsError()
-    {
-        // Arrange
-        Environment.SetEnvironmentVariable("MAX_CORPIDS_ALLOWED", "0");
-        var logFactory = new RecordingLoggerFactory();
-        var sut = CreateSut(loggerFactory: logFactory);
-
-        try
-        {
-            // Act
-            sut.GetEnvironmentVariables();
-
-            // Assert
-            var errors = logFactory.Logger.Logs
-                .Where(l => l.Level == LogLevel.Error)
-                .Select(l => l.Message)
-                .ToList();
-
-            Assert.Contains(errors, m => m.Contains("MAX_CORPIDS_ALLOWED is not set or invalid") && m.Contains("10000"));
+            await sut.Run(new TimerInfo());
+            Assert.Equal(100, (int)capacityField.GetValue(sut)!);
+            db.Settings.MaxCorpIdsAllowed = 101;
+            await sut.Run(new TimerInfo());
+            Assert.Equal(101, (int)capacityField.GetValue(sut)!);
+            Assert.Equal(2, db.SettingsReadCount);
         }
         finally
         {
@@ -491,31 +408,23 @@ public class ConfirmSyncTests
         }
     }
 
-    /// <summary>
-    /// Verifies that <see cref="ConfirmSync.GetEnvironmentVariables"/> logs an informational
-    /// message containing the configured value when <c>MAX_CORPIDS_ALLOWED</c> is set to a
-    /// valid positive integer.
-    /// </summary>
-    [Fact]
-    public void GetEnvironmentVariables_WhenMaxCorpIDsValid_LogsInfo()
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task Run_WhenSettingsCannotBeRead_LogsErrorAndDoesNotProcessDevices(HttpStatusCode statusCode)
     {
-        // Arrange
-        Environment.SetEnvironmentVariable("MAX_CORPIDS_ALLOWED", "5000");
+        SetSyncEnabled();
+        var db = MakeSyncDb();
+        db.SettingsException = new CosmosException("Settings read failed.", statusCode, 0, "test", 0);
         var logFactory = new RecordingLoggerFactory();
-        var sut = CreateSut(loggerFactory: logFactory);
-
+        var sut = CreateSut(loggerFactory: logFactory, db: db);
         try
         {
-            // Act
-            sut.GetEnvironmentVariables();
-
-            // Assert
-            var infos = logFactory.Logger.Logs
-                .Where(l => l.Level == LogLevel.Information)
-                .Select(l => l.Message)
-                .ToList();
-
-            Assert.Contains(infos, m => m.Contains("5000"));
+            await sut.Run(new TimerInfo());
+            Assert.False(db.WasGetSyncingDeviceTagsCalled);
+            Assert.Empty(db.UpdatedDevices);
+            Assert.Contains(logFactory.Logger.Logs, l => l.Level == LogLevel.Error &&
+                l.Message.Contains("Failed to retrieve system settings. Exiting function."));
         }
         finally
         {
@@ -577,44 +486,6 @@ public class ConfirmSyncTests
             ClearEnvVars();
         }
     }
-
-    // ═══════════════════════════════════════════════════════════════════════
-    // Run – sync interval validation
-    // ═══════════════════════════════════════════════════════════════════════
-
-    /// <summary>
-    /// Verifies that <see cref="ConfirmSync.Run"/> logs an error and exits early without querying
-    /// the database when <c>SyncIntervalHours</c> is configured with a negative value.
-    /// </summary>
-    [Fact]
-    public async Task Run_WhenSyncIntervalHoursNegative_LogsErrorAndReturnsEarly()
-    {
-        // Arrange
-        SetSyncEnabled(syncIntervalHours: -1);
-        var logFactory = new RecordingLoggerFactory();
-        var db = MakeSyncDb();
-        var sut = CreateSut(loggerFactory: logFactory, db: db);
-
-        try
-        {
-            // Act
-            await sut.Run(new TimerInfo());
-
-            // Assert – error logged for negative interval
-            var errors = logFactory.Logger.Logs
-                .Where(l => l.Level == LogLevel.Error)
-                .Select(l => l.Message)
-                .ToList();
-
-            Assert.Contains(errors, m => m.Contains("SyncIntervalHours is not set or invalid"));
-            Assert.False(db.WasGetSyncingDeviceTagsCalled);
-        }
-        finally
-        {
-            ClearEnvVars();
-        }
-    }
-
 
     // ═══════════════════════════════════════════════════════════════════════
     // Run – no sync-enabled tags
@@ -1452,7 +1323,7 @@ public class ConfirmSyncTests
     public async Task Run_WhenReAddFailedCountPositive_ReleasesCorpIDsViaCapacityManager()
     {
         // Arrange
-        SetSyncEnabled(maxCorpIds: 10000);
+        SetSyncEnabled();
         var device = MakeDevice(corpId: "");
         var db = MakeSyncDb(candidates: new List<Device> { device });
         db.Counter = new CorpIDCounter(5); // CorpIDCount = 5
@@ -1523,7 +1394,7 @@ public class ConfirmSyncTests
     public async Task Run_WhenReleaseCorpIDsThrows_LogsExceptionAndDoesNotRethrow()
     {
         // Arrange
-        SetSyncEnabled(maxCorpIds: 10000);
+        SetSyncEnabled();
         var logFactory = new RecordingLoggerFactory();
         var device = MakeDevice(corpId: "");
         var db = MakeSyncDb(candidates: new List<Device> { device });

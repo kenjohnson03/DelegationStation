@@ -86,16 +86,38 @@ namespace CorporateIdentifierSync.Tests.ReconcileSyncStateTests
         /// </summary>
         private sealed class StubCosmosDbService : ICosmosDbService
         {
+            public SystemSettings Settings { get; set; } = new()
+                { MaxCorpIdsAllowed = 5000, CorpIdWarningThresholdPercent = 90 };
+            public int SettingsReadCount { get; private set; }
+            public Exception? SettingsException { get; set; }
+            public int NonSyncingTagsReadCount { get; private set; }
+
+            public Task<int> GetMaxCorpIdsAllowedAsync() => throw new NotImplementedException();
+
+            public Task<SystemSettings> GetSystemSettingsAsync()
+            {
+                SettingsReadCount++;
+                if (SettingsException is not null)
+                {
+                    throw SettingsException;
+                }
+                return Task.FromResult(Settings);
+            }
+
             public List<string> NonSyncingTagsToReturn { get; set; } = [];
             public List<Device> SyncedDevicesInTagsToReturn { get; set; } = [];
+            public Func<List<string>, int, Task<List<Device>>>? OnGetSyncedDevicesInTags { get; set; }
             public List<string> SyncingTagsToReturn { get; set; } = [];
             public CorpIDCounter CounterToReturn { get; set; } = new CorpIDCounter(0);
 
             public Task<List<string>> GetNonSyncingDeviceTags()
-                => Task.FromResult(NonSyncingTagsToReturn);
+            {
+                NonSyncingTagsReadCount++;
+                return Task.FromResult(NonSyncingTagsToReturn);
+            }
 
             public Task<List<Device>> GetSyncedDevicesInTags(List<string> tagIds, int batchSize)
-                => Task.FromResult(SyncedDevicesInTagsToReturn);
+                => OnGetSyncedDevicesInTags?.Invoke(tagIds, batchSize) ?? Task.FromResult(SyncedDevicesInTagsToReturn);
 
             public Task<List<string>> GetSyncingDeviceTags()
                 => Task.FromResult(SyncingTagsToReturn);
@@ -205,13 +227,6 @@ namespace CorporateIdentifierSync.Tests.ReconcileSyncStateTests
             return (bool)field!.GetValue(sut)!;
         }
 
-        private static int GetBatchSize(ReconcileSyncState sut)
-        {
-            var field = typeof(ReconcileSyncState)
-                .GetField("_BatchSize", BindingFlags.NonPublic | BindingFlags.Instance);
-            return (int)field!.GetValue(sut)!;
-        }
-
         private static int GetMaxCorpIDsAllowed(ReconcileSyncState sut)
         {
             var field = typeof(ReconcileSyncState)
@@ -249,67 +264,73 @@ namespace CorporateIdentifierSync.Tests.ReconcileSyncStateTests
             Assert.Equal(expected, GetIsCorpIDSyncEnabled(sut));
         }
 
-        // -----------------------------------------------------------------------
-        // GetEnvironmentVariables – ReconcileSyncBatchSize
-        // -----------------------------------------------------------------------
-
-        /// <summary>
-        /// Verifies that GetEnvironmentVariables sets _BatchSize to the expected value.
-        /// Invalid, missing, zero, and negative inputs fall back to the default of 1000;
-        /// a valid positive value is used directly.
-        /// </summary>
-        [Theory]
-        [InlineData(null, 1000)]            // not set → default
-        [InlineData("not-a-number", 1000)]  // unparseable → default
-        [InlineData("0", 1000)]             // zero (must be > 0) → default
-        [InlineData("-5", 1000)]            // negative → default
-        [InlineData("500", 500)]            // valid positive → used as-is
-        [InlineData("100", 100)]            // valid positive → used as-is
-        public void GetEnvironmentVariables_SetsBatchSizeFromEnvVar(string? envVarValue, int expectedBatchSize)
+        [Fact]
+        public async Task Run_WhenBatchSizeChanges_UsesLatestDatabaseBatchSize()
         {
             using var env = new EnvVarScope();
             env.Set("EnableCorpIDSync", "true");
-            env.Set("ReconcileSyncBatchSize", envVarValue);
-            env.Set("MAX_CORPIDS_ALLOWED", "5000");
-
+            env.Set("ReconcileSyncBatchSize", "999");
             var loggerFactory = new CapturingLoggerFactory();
-            ReconcileSyncState sut = CreateSut(loggerFactory);
+            var db = new StubCosmosDbService();
+            var requestedBatchSizes = new List<int>();
+            db.OnGetSyncedDevicesInTags = (_, batchSize) =>
+            {
+                requestedBatchSizes.Add(batchSize);
+                return Task.FromResult(new List<Device>());
+            };
+            db.Settings.ReconcileSyncBatchSize = 100;
+            var sut = CreateSut(loggerFactory, db);
 
-            sut.GetEnvironmentVariables();
+            await sut.Run(new TimerInfo());
+            db.Settings.ReconcileSyncBatchSize = 250;
+            await sut.Run(new TimerInfo());
 
-            Assert.Equal(expectedBatchSize, GetBatchSize(sut));
+            Assert.Equal(new[] { 100, 250 }, requestedBatchSizes);
+            Assert.Equal(2, db.SettingsReadCount);
         }
 
-        // -----------------------------------------------------------------------
-        // GetEnvironmentVariables – MAX_CORPIDS_ALLOWED
-        // -----------------------------------------------------------------------
-
-        /// <summary>
-        /// Verifies that GetEnvironmentVariables sets _MaxCorpIDsAllowed to the expected value.
-        /// Invalid, missing, zero, and negative inputs fall back to the default of 10000;
-        /// a valid positive value is used directly.
-        /// </summary>
-        [Theory]
-        [InlineData(null, 10000)]           // not set → default
-        [InlineData("bad-value", 10000)]    // unparseable → default
-        [InlineData("0", 10000)]            // zero (must be > 0) → default
-        [InlineData("-10", 10000)]          // negative → default
-        [InlineData("5000", 5000)]          // valid positive → used as-is
-        public void GetEnvironmentVariables_SetsMaxCorpIDsAllowedFromEnvVar(string? envVarValue, int expectedMax)
+        [Fact]
+        public async Task Run_WhenSettingsChange_RefreshesDatabaseCapacity()
         {
             using var env = new EnvVarScope();
             env.Set("EnableCorpIDSync", "true");
             env.Set("ReconcileSyncBatchSize", "100");
-            env.Set("MAX_CORPIDS_ALLOWED", envVarValue);
+            env.Set("MAX_CORPIDS_ALLOWED", "99999");
 
             var loggerFactory = new CapturingLoggerFactory();
-            ReconcileSyncState sut = CreateSut(loggerFactory);
-
-            sut.GetEnvironmentVariables();
-
-            Assert.Equal(expectedMax, GetMaxCorpIDsAllowed(sut));
+            var db = new StubCosmosDbService();
+            ReconcileSyncState sut = CreateSut(loggerFactory, db);
+            await sut.Run(new TimerInfo());
+            Assert.Equal(5000, GetMaxCorpIDsAllowed(sut));
+            db.Settings.MaxCorpIdsAllowed = 7000;
+            await sut.Run(new TimerInfo());
+            Assert.Equal(7000, GetMaxCorpIDsAllowed(sut));
+            Assert.Equal(2, db.SettingsReadCount);
         }
         #endregion GetEnvironmentVariableTests
+
+        [Theory]
+        [InlineData(System.Net.HttpStatusCode.NotFound)]
+        [InlineData(System.Net.HttpStatusCode.ServiceUnavailable)]
+        public async Task Run_WhenSettingsCannotBeRead_LogsErrorAndDoesNotProcessDevices(System.Net.HttpStatusCode statusCode)
+        {
+            using var env = new EnvVarScope();
+            env.Set("EnableCorpIDSync", "true");
+            env.Set("ReconcileSyncBatchSize", "100");
+            var loggerFactory = new CapturingLoggerFactory();
+            var db = new StubCosmosDbService
+            {
+                SettingsException = new Microsoft.Azure.Cosmos.CosmosException(
+                    "Settings read failed.", statusCode, 0, "test", 0)
+            };
+            var sut = CreateSut(loggerFactory, db);
+
+            await sut.Run(new TimerInfo());
+
+            Assert.Equal(0, db.NonSyncingTagsReadCount);
+            Assert.Contains(loggerFactory.Logger.Logs, l => l.Level == LogLevel.Error &&
+                l.Message.Contains("Failed to retrieve system settings. Exiting function."));
+        }
 
         #region SingletonLockTests
         // -----------------------------------------------------------------------

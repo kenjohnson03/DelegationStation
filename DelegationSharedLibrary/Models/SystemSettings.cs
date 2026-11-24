@@ -14,6 +14,14 @@ namespace DelegationStationShared.Models
 
         public int CorpIdWarningThresholdPercent { get; set; }
 
+        public int MaxCorpIdRetries { get; set; } = 10;
+
+        public int AddNewDeviceBatchSize { get; set; } = 5000;
+
+        public int ReconcileSyncBatchSize { get; set; } = 1000;
+
+        public int ConfirmSyncIntervalHours { get; set; } = 24;
+
         public int ExpireProcessedAfterDays { get; set; }
 
         public int ExpireUnprocessedAfterDays { get; set; }
@@ -32,6 +40,8 @@ namespace DelegationStationShared.Models
         {
             return $"Delegation Station System Settings: " +
                    $"MaxCorpIdsAllowed: {MaxCorpIdsAllowed}, CorpIdWarningThresholdPercent: {CorpIdWarningThresholdPercent}, " +
+                   $"MaxCorpIdRetries: {MaxCorpIdRetries}, " +
+                   $"AddNewDeviceBatchSize: {AddNewDeviceBatchSize}, ReconcileSyncBatchSize: {ReconcileSyncBatchSize}, ConfirmSyncIntervalHours: {ConfirmSyncIntervalHours}, " +
                    $"ExpireProcessedAfterDays: {ExpireProcessedAfterDays}, ExpireUnprocessedAfterDays: {ExpireUnprocessedAfterDays}";
         }
 

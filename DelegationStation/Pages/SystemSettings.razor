@@ -7,57 +7,96 @@
 
 <AuthorizeView Policy="DelegationStationAdmin" Context="authContext">
     <Authorized>
-        <div class="card mb-3">
-            <div class="card-header fw-bold">
-                System Settings
+        @if (settings is not null)
+        {
+            <div class="card mb-3">
+                <div class="card-header fw-bold">
+                    System Settings
+                </div>
+                <div class="card-body">
+                    <EditForm Model="@model" OnValidSubmit="Save">
+                        <DataAnnotationsValidator />
+
+                        <div class="mb-3">
+                            <label class="form-label" for="MaxCorpIdsAllowed">Max Corporate Identifiers Allowed</label>
+                            <InputText id="MaxCorpIdsAllowed"
+                                       inputmode="numeric"
+                                       class="form-control"
+                                       @bind-Value="model.MaxCorpIdsAllowed" />
+                            <ValidationMessage For="@(() => model.MaxCorpIdsAllowed)" class="text-danger" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label" for="CorpIdWarningThresholdPercent">Corporate Identifier Warning Threshold (%)</label>
+                            <InputText id="CorpIdWarningThresholdPercent"
+                                       inputmode="numeric"
+                                       class="form-control"
+                                       @bind-Value="model.CorpIdWarningThresholdPercent" />
+                            <ValidationMessage For="@(() => model.CorpIdWarningThresholdPercent)" class="text-danger" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label" for="MaxCorpIdRetries">Max Corporate Identifier Retries</label>
+                            <InputText id="MaxCorpIdRetries"
+                                       inputmode="numeric"
+                                       class="form-control"
+                                       @bind-Value="model.MaxCorpIdRetries" />
+                            <ValidationMessage For="@(() => model.MaxCorpIdRetries)" class="text-danger" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label" for="AddNewDeviceBatchSize">Add New Device Batch Size</label>
+                            <InputText id="AddNewDeviceBatchSize"
+                                       inputmode="numeric"
+                                       class="form-control"
+                                       @bind-Value="model.AddNewDeviceBatchSize" />
+                            <ValidationMessage For="@(() => model.AddNewDeviceBatchSize)" class="text-danger" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label" for="ReconcileSyncBatchSize">Reconcile Sync Batch Size</label>
+                            <InputText id="ReconcileSyncBatchSize"
+                                       inputmode="numeric"
+                                       class="form-control"
+                                       @bind-Value="model.ReconcileSyncBatchSize" />
+                            <ValidationMessage For="@(() => model.ReconcileSyncBatchSize)" class="text-danger" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label" for="ConfirmSyncIntervalHours">Confirm Sync Interval (hours)</label>
+                            <InputText id="ConfirmSyncIntervalHours"
+                                       inputmode="numeric"
+                                       class="form-control"
+                                       @bind-Value="model.ConfirmSyncIntervalHours" />
+                            <ValidationMessage For="@(() => model.ConfirmSyncIntervalHours)" class="text-danger" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label" for="ExpireProcessedAfterDays">Expire Processed After (days)</label>
+                            <InputText id="ExpireProcessedAfterDays"
+                                       inputmode="numeric"
+                                       class="form-control"
+                                       @bind-Value="model.ExpireProcessedAfterDays" />
+                            <ValidationMessage For="@(() => model.ExpireProcessedAfterDays)" class="text-danger" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label" for="ExpireUnprocessedAfterDays">Expire Unprocessed After (days)</label>
+                            <InputText id="ExpireUnprocessedAfterDays"
+                                       inputmode="numeric"
+                                       class="form-control"
+                                       @bind-Value="model.ExpireUnprocessedAfterDays" />
+                            <ValidationMessage For="@(() => model.ExpireUnprocessedAfterDays)" class="text-danger" />
+                        </div>
+
+                        <div class="mt-4">
+                            <button class="btn btn-secondary me-2" type="button" @onclick="Cancel">Cancel</button>
+                            <button class="btn btn-success" type="submit">Save</button>
+                        </div>
+                    </EditForm>
+                </div>
             </div>
-            <div class="card-body">
-                <EditForm Model="@model" OnValidSubmit="Save">
-                    <DataAnnotationsValidator />
-
-                    <div class="mb-3">
-                        <label class="form-label" for="MaxCorpIdsAllowed">Max Corporate Identifiers Allowed</label>
-                        <InputText id="MaxCorpIdsAllowed"
-                                   inputmode="numeric"
-                                   class="form-control"
-                                   @bind-Value="model.MaxCorpIdsAllowed" />
-                        <ValidationMessage For="@(() => model.MaxCorpIdsAllowed)" class="text-danger" />
-                    </div>
-
-                    <div class="mb-3">
-                        <label class="form-label" for="CorpIdWarningThresholdPercent">Corporate Identifier Warning Threshold (%)</label>
-                        <InputText id="CorpIdWarningThresholdPercent"
-                                   inputmode="numeric"
-                                   class="form-control"
-                                   @bind-Value="model.CorpIdWarningThresholdPercent" />
-                        <ValidationMessage For="@(() => model.CorpIdWarningThresholdPercent)" class="text-danger" />
-                    </div>
-
-                    <div class="mb-3">
-                        <label class="form-label" for="ExpireProcessedAfterDays">Expire Processed After (days)</label>
-                        <InputText id="ExpireProcessedAfterDays"
-                                   inputmode="numeric"
-                                   class="form-control"
-                                   @bind-Value="model.ExpireProcessedAfterDays" />
-                        <ValidationMessage For="@(() => model.ExpireProcessedAfterDays)" class="text-danger" />
-                    </div>
-
-                    <div class="mb-3">
-                        <label class="form-label" for="ExpireUnprocessedAfterDays">Expire Unprocessed After (days)</label>
-                        <InputText id="ExpireUnprocessedAfterDays"
-                                   inputmode="numeric"
-                                   class="form-control"
-                                   @bind-Value="model.ExpireUnprocessedAfterDays" />
-                        <ValidationMessage For="@(() => model.ExpireUnprocessedAfterDays)" class="text-danger" />
-                    </div>
-
-                    <div class="mt-4">
-                        <button class="btn btn-secondary me-2" type="button" @onclick="Cancel">Cancel</button>
-                        <button class="btn btn-success" type="submit">Save</button>
-                    </div>
-                </EditForm>
-            </div>
-        </div>
+        }
     </Authorized>
     <NotAuthorized>
         <div class="alert alert-danger" role="alert">

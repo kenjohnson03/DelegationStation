@@ -46,51 +46,6 @@ namespace CorporateIdentifierSync
             {
                 _logger.DSLogError("EnableCorpIDSync not set or not a valid boolean.  Defaulting to disabled.", fullMethodName);
             }
-
-            //
-            // Get batch size for adding new devices
-            //
-            _BatchSize = 5000;
-            string batchSizeString = Environment.GetEnvironmentVariable("AddDeviceBatchSize");
-            if (!int.TryParse(batchSizeString, out int bs) || bs <= 0)
-            {
-                _logger.DSLogError($"BatchSize is not set or invalid. Using default value: {_BatchSize}.", fullMethodName);
-            }
-            else
-            {
-                _BatchSize = bs;
-                _logger.DSLogInformation($"Using BatchSize: {_BatchSize}.", fullMethodName);
-            }
-
-            //
-            // Getting Max Allowed Corporate ID entries
-            //
-            _MaxCorpIDsAllowed = 10000;
-            string maxCorpIDsString = Environment.GetEnvironmentVariable("MAX_CORPIDS_ALLOWED");
-            if (!int.TryParse(maxCorpIDsString, out int max) || max <= 0)
-            {
-                _logger.DSLogError($"Max Corp IDS Allowed is not set or invalid.  Using default value: {_MaxCorpIDsAllowed}.", fullMethodName);
-            }
-            else
-            {
-                _MaxCorpIDsAllowed = max;
-                _logger.DSLogInformation($"Maximum allowed Corporate Identifers for the tenant is set to: {_MaxCorpIDsAllowed}", fullMethodName);
-            }
-
-            //
-            // Set max times we'll retry adding a device to Corporate Identifiers before marking it as Failed
-            //
-            _MaxCorpIDRetries = 10;
-            string maxRetriesString = Environment.GetEnvironmentVariable("MAX_CORPID_RETRIES");
-            if (!int.TryParse(maxRetriesString, out int retries) || retries <= 0)
-            {
-                _logger.DSLogError($"MAX_CORPID_RETRIES is not set or invalid. Using default value: {_MaxCorpIDRetries}.", fullMethodName);
-            }
-            else
-            {
-                _MaxCorpIDRetries = retries;
-                _logger.DSLogInformation($"Max Corporate Identifier retries before marking device as Failed: {_MaxCorpIDRetries}.", fullMethodName);
-            }
         }
 
 
@@ -115,6 +70,22 @@ namespace CorporateIdentifierSync
             }
 
             GetEnvironmentVariables();
+            try
+            {
+                var systemSettings = await _dbService.GetSystemSettingsAsync();
+                _MaxCorpIDsAllowed = systemSettings.MaxCorpIdsAllowed;
+                _MaxCorpIDRetries = systemSettings.MaxCorpIdRetries;
+                _BatchSize = systemSettings.AddNewDeviceBatchSize;
+            }
+            catch (Exception ex)
+            {
+                _logger.DSLogException("Failed to retrieve system settings. Exiting function.", ex, fullMethodName);
+                return;
+            }
+
+            _logger.DSLogInformation($"Maximum allowed Corporate Identifiers for the tenant is set to: {_MaxCorpIDsAllowed}.", fullMethodName);
+            _logger.DSLogInformation($"Max Corporate Identifier retries before marking device as Failed: {_MaxCorpIDRetries}.", fullMethodName);
+            _logger.DSLogInformation($"Using AddNewDeviceBatchSize: {_BatchSize}.", fullMethodName);
 
             //
             //  We don't need to keep going if either sync is disabled

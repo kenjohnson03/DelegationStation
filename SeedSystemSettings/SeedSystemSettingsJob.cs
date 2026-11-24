@@ -36,6 +36,10 @@ namespace SeedSystemSettings
             {
                 MaxCorpIdsAllowed = ReadMaxCorpIdsAllowed(),
                 CorpIdWarningThresholdPercent = ReadWarningThresholdPercent(),
+                MaxCorpIdRetries = 10,
+                AddNewDeviceBatchSize = 5000,
+                ReconcileSyncBatchSize = 1000,
+                ConfirmSyncIntervalHours = 24,
                 ExpireProcessedAfterDays = 180,
                 ExpireUnprocessedAfterDays = 180
             };

@@ -779,6 +779,10 @@ public class RemoveSyncedDevicesInDisabledTagsTests
     /// </summary>
     private sealed class ScenarioDbService : ICosmosDbService
     {
+        public Task<SystemSettings> GetSystemSettingsAsync() => Task.FromResult(new SystemSettings
+            { MaxCorpIdsAllowed = 5000, ReconcileSyncBatchSize = 100 });
+        public Task<int> GetMaxCorpIdsAllowedAsync() => throw new NotImplementedException();
+
         private readonly Device _device;
         private int _getNonSyncingCallCount;
         private int _updateDeviceCallCount;

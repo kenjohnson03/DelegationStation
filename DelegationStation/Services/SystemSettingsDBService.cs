@@ -69,19 +69,16 @@ namespace DelegationStation.Services
 
         public async Task<SystemSettings?> GetSystemSettingsAsync()
         {
-            QueryDefinition query = new QueryDefinition("SELECT * FROM c WHERE c.PartitionKey = \"SystemSettings\"");
-            var queryIterator = this._container.GetItemQueryIterator<SystemSettings>(query);
-            while (queryIterator.HasMoreResults)
+            try
             {
-                FeedResponse<SystemSettings> response = await queryIterator.ReadNextAsync();
-                SystemSettings? settings = response.FirstOrDefault();
-                if (settings != null)
-                {
-                    return settings;
-                }
+                ItemResponse<SystemSettings> response = await this._container.ReadItemAsync<SystemSettings>(
+                    "system-settings", new PartitionKey("SystemSettings"));
+                return response.Resource;
             }
-
-            return null;
+            catch (CosmosException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                return null;
+            }
         }
 
         public async Task<SystemSettings> AddOrUpdateSystemSettingsAsync(SystemSettings systemSettings)

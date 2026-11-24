@@ -66,6 +66,23 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
 
         private sealed class StubDbService : ICosmosDbService
         {
+            public SystemSettings Settings { get; set; } = new()
+                { MaxCorpIdsAllowed = 10000, CorpIdWarningThresholdPercent = 90 };
+            public int SettingsReadCount { get; private set; }
+            public Exception? SettingsException { get; set; }
+
+            public Task<int> GetMaxCorpIdsAllowedAsync() => throw new NotImplementedException();
+
+            public Task<SystemSettings> GetSystemSettingsAsync()
+            {
+                SettingsReadCount++;
+                if (SettingsException != null)
+                {
+                    throw SettingsException;
+                }
+                return Task.FromResult(Settings);
+            }
+
             // State for CorpIDCounter (mirrors FakeCosmosDbService behaviour)
             public CorpIDCounter Counter { get; set; } = new CorpIDCounter(0);
 
@@ -222,6 +239,7 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
             var db = new StubDbService
             {
                 Counter = new CorpIDCounter(0) { CorpIDCount = 0, CorpIDReserve = 0 },
+                Settings = new SystemSettings { MaxCorpIdsAllowed = corpIdCap, CorpIdWarningThresholdPercent = 90 },
             };
             db.OnGetNonSyncingDeviceTags = () => Task.FromResult(new List<string>());
             db.OnGetAddedDevicesNotSyncing = (_, _) => Task.FromResult(notSyncingDevices ?? new List<Device>());
@@ -232,16 +250,9 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
 
         // ─── env-var helpers ────────────────────────────────────────────────────
 
-        private static void SetSyncEnabled(
-            bool syncEnabled = true,
-            int batchSize = 5000,
-            int maxCorpIds = 10000,
-            int maxRetries = 10)
+        private static void SetSyncEnabled(bool syncEnabled = true)
         {
             Environment.SetEnvironmentVariable("EnableCorpIDSync", syncEnabled.ToString().ToLower());
-            Environment.SetEnvironmentVariable("AddDeviceBatchSize", batchSize.ToString());
-            Environment.SetEnvironmentVariable("MAX_CORPIDS_ALLOWED", maxCorpIds.ToString());
-            Environment.SetEnvironmentVariable("MAX_CORPID_RETRIES", maxRetries.ToString());
         }
 
         private static void ClearEnvVars()
@@ -321,19 +332,16 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
                 .ToList();
 
             Assert.Contains(errors, m => m.Contains("EnableCorpIDSync not set"));
-            Assert.Contains(errors, m => m.Contains("BatchSize is not set or invalid"));
-            Assert.Contains(errors, m => m.Contains("Max Corp IDS Allowed is not set or invalid"));
-            Assert.Contains(errors, m => m.Contains("MAX_CORPID_RETRIES is not set or invalid"));
         }
 
         /// <summary>
-        /// Verifies that GetEnvironmentVariables logs an informational message for each variable when all are set to valid values.
+        /// Verifies that GetEnvironmentVariables accepts a valid sync flag without logging errors.
         /// </summary>
         [Fact]
-        public void GetEnvironmentVariables_WhenAllValid_LogsInfoForEachVar()
+        public void GetEnvironmentVariables_WhenSyncFlagValid_DoesNotLogErrors()
         {
             // Arrange
-            SetSyncEnabled(syncEnabled: true, batchSize: 100, maxCorpIds: 500, maxRetries: 3);
+            SetSyncEnabled();
             var logFactory = new RecordingLoggerFactory();
             var sut = CreateSut(loggerFactory: logFactory);
 
@@ -342,21 +350,13 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
                 // Act
                 sut.GetEnvironmentVariables();
 
-                // Assert – no errors, info messages for numeric settings
+                // Assert
                 var errors = logFactory.Logger.Logs
                     .Where(l => l.Level == LogLevel.Error)
                     .ToList();
 
                 Assert.Empty(errors);
 
-                var infos = logFactory.Logger.Logs
-                    .Where(l => l.Level == LogLevel.Information)
-                    .Select(l => l.Message)
-                    .ToList();
-
-                Assert.Contains(infos, m => m.Contains("Using BatchSize: 100"));
-                Assert.Contains(infos, m => m.Contains("Maximum allowed Corporate Identifers"));
-                Assert.Contains(infos, m => m.Contains("Max Corporate Identifier retries"));
             }
             finally
             {
@@ -364,29 +364,28 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
             }
         }
 
-        /// <summary>
-        /// Verifies that GetEnvironmentVariables uses the default batch size and logs an error when AddDeviceBatchSize is invalid.
-        /// </summary>
         [Fact]
-        public void GetEnvironmentVariables_WhenBatchSizeInvalid_UsesDefaultAndLogsError()
+        public async Task Run_WhenSettingsChange_UsesLatestDatabaseCapacity()
         {
-            // Arrange
-            Environment.SetEnvironmentVariable("AddDeviceBatchSize", "not-a-number");
-            var logFactory = new RecordingLoggerFactory();
-            var sut = CreateSut(loggerFactory: logFactory);
-
+            SetSyncEnabled();
+            Environment.SetEnvironmentVariable("MAX_CORPIDS_ALLOWED", "99999");
+            var db = MakeSyncDb(corpIdCap: 10);
+            db.Counter.CorpIDCount = 10;
+            int requestedBatchSize = 0;
+            db.OnGetAddedDevicesToSync = (_, size) =>
+            {
+                requestedBatchSize = size;
+                return Task.FromResult(new List<Device>());
+            };
+            var sut = CreateSut(db: db);
             try
             {
-                // Act
-                sut.GetEnvironmentVariables();
-
-                // Assert
-                var errors = logFactory.Logger.Logs
-                    .Where(l => l.Level == LogLevel.Error)
-                    .Select(l => l.Message)
-                    .ToList();
-
-                Assert.Contains(errors, m => m.Contains("BatchSize is not set or invalid") && m.Contains("5000"));
+                await sut.Run(new TimerInfo());
+                Assert.False(db.WasGetSyncingDeviceTagsCalled);
+                db.Settings.MaxCorpIdsAllowed = 15;
+                await sut.Run(new TimerInfo());
+                Assert.Equal(5, requestedBatchSize);
+                Assert.Equal(2, db.SettingsReadCount);
             }
             finally
             {
@@ -394,29 +393,23 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
             }
         }
 
-        /// <summary>
-        /// Verifies that GetEnvironmentVariables uses the default batch size and logs an error when AddDeviceBatchSize is zero.
-        /// </summary>
-        [Fact]
-        public void GetEnvironmentVariables_WhenBatchSizeIsZero_UsesDefaultAndLogsError()
+        [Theory]
+        [InlineData(HttpStatusCode.NotFound)]
+        [InlineData(HttpStatusCode.ServiceUnavailable)]
+        public async Task Run_WhenSettingsCannotBeRead_LogsErrorAndDoesNotProcessDevices(HttpStatusCode statusCode)
         {
-            // Arrange
-            Environment.SetEnvironmentVariable("AddDeviceBatchSize", "0");
+            SetSyncEnabled();
+            var db = MakeSyncDb();
+            db.SettingsException = new CosmosException("Settings read failed.", statusCode, 0, "test", 0);
             var logFactory = new RecordingLoggerFactory();
-            var sut = CreateSut(loggerFactory: logFactory);
-
+            var sut = CreateSut(loggerFactory: logFactory, db: db);
             try
             {
-                // Act
-                sut.GetEnvironmentVariables();
-
-                // Assert
-                var errors = logFactory.Logger.Logs
-                    .Where(l => l.Level == LogLevel.Error)
-                    .Select(l => l.Message)
-                    .ToList();
-
-                Assert.Contains(errors, m => m.Contains("BatchSize is not set or invalid") && m.Contains("5000"));
+                await sut.Run(new TimerInfo());
+                Assert.False(db.WasGetNonSyncingDeviceTagsCalled);
+                Assert.False(db.WasGetSyncingDeviceTagsCalled);
+                Assert.Contains(logFactory.Logger.Logs, l => l.Level == LogLevel.Error &&
+                    l.Message.Contains("Failed to retrieve system settings. Exiting function."));
             }
             finally
             {
@@ -424,149 +417,32 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
             }
         }
 
-        /// <summary>
-        /// Verifies that GetEnvironmentVariables uses the default batch size and logs an error when AddDeviceBatchSize is negative.
-        /// </summary>
         [Fact]
-        public void GetEnvironmentVariables_WhenBatchSizeIsNegative_UsesDefaultAndLogsError()
+        public async Task Run_WhenRetrySettingChanges_UsesLatestDatabaseLimit()
         {
-            // Arrange
-            Environment.SetEnvironmentVariable("AddDeviceBatchSize", "-10");
-            var logFactory = new RecordingLoggerFactory();
-            var sut = CreateSut(loggerFactory: logFactory);
-
+            SetSyncEnabled();
+            Environment.SetEnvironmentVariable("MAX_CORPID_RETRIES", "99");
+            var device = MakeDevice(failureCount: 2);
+            var db = MakeSyncDb(syncingDevices: new List<Device> { device });
+            db.Settings.MaxCorpIdRetries = 3;
+            var graph = new StubGraphBetaService
+            {
+                OnAdd = (_, _) => throw new InvalidOperationException("graph unavailable")
+            };
+            var loggerFactory = new RecordingLoggerFactory();
+            var sut = CreateSut(loggerFactory: loggerFactory, db: db, graph: graph);
             try
             {
-                // Act
-                sut.GetEnvironmentVariables();
-
-                // Assert
-                var errors = logFactory.Logger.Logs
-                    .Where(l => l.Level == LogLevel.Error)
-                    .Select(l => l.Message)
-                    .ToList();
-
-                Assert.Contains(errors, m => m.Contains("BatchSize is not set or invalid") && m.Contains("5000"));
-            }
-            finally
-            {
-                ClearEnvVars();
-            }
-        }
-
-        /// <summary>
-        /// Verifies that GetEnvironmentVariables uses the default max and logs an error when MAX_CORPIDS_ALLOWED is invalid.
-        /// </summary>
-        [Fact]
-        public void GetEnvironmentVariables_WhenMaxCorpIdsInvalid_UsesDefaultAndLogsError()
-        {
-            // Arrange
-            Environment.SetEnvironmentVariable("MAX_CORPIDS_ALLOWED", "bad");
-            var logFactory = new RecordingLoggerFactory();
-            var sut = CreateSut(loggerFactory: logFactory);
-
-            try
-            {
-                // Act
-                sut.GetEnvironmentVariables();
-
-                // Assert
-                var errors = logFactory.Logger.Logs
-                    .Where(l => l.Level == LogLevel.Error)
-                    .Select(l => l.Message)
-                    .ToList();
-
-                Assert.Contains(errors, m => m.Contains("Max Corp IDS Allowed is not set or invalid") && m.Contains("10000"));
-            }
-            finally
-            {
-                ClearEnvVars();
-            }
-        }
-
-        /// <summary>
-        /// Verifies that GetEnvironmentVariables uses the default max and logs an error when MAX_CORPIDS_ALLOWED is zero.
-        /// </summary>
-        [Fact]
-        public void GetEnvironmentVariables_WhenMaxCorpIdsIsZero_UsesDefaultAndLogsError()
-        {
-            // Arrange
-            Environment.SetEnvironmentVariable("MAX_CORPIDS_ALLOWED", "0");
-            var logFactory = new RecordingLoggerFactory();
-            var sut = CreateSut(loggerFactory: logFactory);
-
-            try
-            {
-                // Act
-                sut.GetEnvironmentVariables();
-
-                // Assert
-                var errors = logFactory.Logger.Logs
-                    .Where(l => l.Level == LogLevel.Error)
-                    .Select(l => l.Message)
-                    .ToList();
-
-                Assert.Contains(errors, m => m.Contains("Max Corp IDS Allowed is not set or invalid") && m.Contains("10000"));
-            }
-            finally
-            {
-                ClearEnvVars();
-            }
-        }
-
-        /// <summary>
-        /// Verifies that GetEnvironmentVariables uses the default retry count and logs an error when MAX_CORPID_RETRIES is invalid.
-        /// </summary>
-        [Fact]
-        public void GetEnvironmentVariables_WhenMaxRetriesInvalid_UsesDefaultAndLogsError()
-        {
-            // Arrange
-            Environment.SetEnvironmentVariable("MAX_CORPID_RETRIES", "xyz");
-            var logFactory = new RecordingLoggerFactory();
-            var sut = CreateSut(loggerFactory: logFactory);
-
-            try
-            {
-                // Act
-                sut.GetEnvironmentVariables();
-
-                // Assert
-                var errors = logFactory.Logger.Logs
-                    .Where(l => l.Level == LogLevel.Error)
-                    .Select(l => l.Message)
-                    .ToList();
-
-                Assert.Contains(errors, m => m.Contains("MAX_CORPID_RETRIES is not set or invalid") && m.Contains("10"));
-            }
-            finally
-            {
-                ClearEnvVars();
-            }
-        }
-
-        /// <summary>
-        /// Verifies that GetEnvironmentVariables uses the default retry count and logs an error when MAX_CORPID_RETRIES is zero.
-        /// </summary>
-        [Fact]
-        public void GetEnvironmentVariables_WhenMaxRetriesIsZero_UsesDefaultAndLogsError()
-        {
-            // Arrange
-            Environment.SetEnvironmentVariable("MAX_CORPID_RETRIES", "0");
-            var logFactory = new RecordingLoggerFactory();
-            var sut = CreateSut(loggerFactory: logFactory);
-
-            try
-            {
-                // Act
-                sut.GetEnvironmentVariables();
-
-                // Assert
-                var errors = logFactory.Logger.Logs
-                    .Where(l => l.Level == LogLevel.Error)
-                    .Select(l => l.Message)
-                    .ToList();
-
-                Assert.Contains(errors, m => m.Contains("MAX_CORPID_RETRIES is not set or invalid") && m.Contains("10"));
+                await sut.Run(new TimerInfo());
+                Assert.Equal(DeviceStatus.Added, device.Status);
+                Assert.Equal(3, device.CorpIDFailureCount);
+                db.Settings.MaxCorpIdRetries = 2;
+                await sut.Run(new TimerInfo());
+                Assert.Equal(DeviceStatus.Failed, device.Status);
+                Assert.Equal(2, db.SettingsReadCount);
+                Assert.Contains(loggerFactory.Logger.Logs, log =>
+                    log.Level == LogLevel.Information &&
+                    log.Message.Contains("Max Corporate Identifier retries before marking device as Failed: 2."));
             }
             finally
             {
@@ -604,29 +480,29 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
             }
         }
 
-        /// <summary>
-        /// Verifies that GetEnvironmentVariables logs an informational message containing the batch size when AddDeviceBatchSize is valid.
-        /// </summary>
         [Fact]
-        public void GetEnvironmentVariables_WhenValidBatchSize_LogsInfoMessage()
+        public async Task Run_WhenBatchSizeChanges_UsesLatestDatabaseBatchSize()
         {
-            // Arrange
-            Environment.SetEnvironmentVariable("AddDeviceBatchSize", "250");
-            var logFactory = new RecordingLoggerFactory();
-            var sut = CreateSut(loggerFactory: logFactory);
-
+            SetSyncEnabled();
+            Environment.SetEnvironmentVariable("AddDeviceBatchSize", "999");
+            var db = MakeSyncDb();
+            db.Settings.AddNewDeviceBatchSize = 100;
+            var syncedBatchSizes = new List<int>();
+            db.OnGetAddedDevicesToSync = (_, size) =>
+            {
+                syncedBatchSizes.Add(size);
+                return Task.FromResult(new List<Device>());
+            };
+            var sut = CreateSut(db: db);
             try
             {
-                // Act
-                sut.GetEnvironmentVariables();
+                await sut.Run(new TimerInfo());
+                db.Settings.AddNewDeviceBatchSize = 250;
+                await sut.Run(new TimerInfo());
 
-                // Assert
-                var infos = logFactory.Logger.Logs
-                    .Where(l => l.Level == LogLevel.Information)
-                    .Select(l => l.Message)
-                    .ToList();
-
-                Assert.Contains(infos, m => m.Contains("Using BatchSize: 250"));
+                Assert.Equal(new[] { 100, 250 }, db.GetAddedDevicesNotSyncingCalls.Select(c => c.BatchSize));
+                Assert.Equal(new[] { 100, 250 }, syncedBatchSizes);
+                Assert.Equal(2, db.SettingsReadCount);
             }
             finally
             {
@@ -634,65 +510,6 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
             }
         }
 
-        /// <summary>
-        /// Verifies that GetEnvironmentVariables logs an informational message containing the max corp ID count when MAX_CORPIDS_ALLOWED is valid.
-        /// </summary>
-        [Fact]
-        public void GetEnvironmentVariables_WhenValidMaxCorpIds_LogsInfoMessage()
-        {
-            // Arrange
-            Environment.SetEnvironmentVariable("MAX_CORPIDS_ALLOWED", "999");
-            var logFactory = new RecordingLoggerFactory();
-            var sut = CreateSut(loggerFactory: logFactory);
-
-            try
-            {
-                // Act
-                sut.GetEnvironmentVariables();
-
-                // Assert
-                var infos = logFactory.Logger.Logs
-                    .Where(l => l.Level == LogLevel.Information)
-                    .Select(l => l.Message)
-                    .ToList();
-
-                Assert.Contains(infos, m => m.Contains("999"));
-            }
-            finally
-            {
-                ClearEnvVars();
-            }
-        }
-
-        /// <summary>
-        /// Verifies that GetEnvironmentVariables logs an informational message containing the retry count when MAX_CORPID_RETRIES is valid.
-        /// </summary>
-        [Fact]
-        public void GetEnvironmentVariables_WhenValidMaxRetries_LogsInfoMessage()
-        {
-            // Arrange
-            Environment.SetEnvironmentVariable("MAX_CORPID_RETRIES", "7");
-            var logFactory = new RecordingLoggerFactory();
-            var sut = CreateSut(loggerFactory: logFactory);
-
-            try
-            {
-                // Act
-                sut.GetEnvironmentVariables();
-
-                // Assert
-                var infos = logFactory.Logger.Logs
-                    .Where(l => l.Level == LogLevel.Information)
-                    .Select(l => l.Message)
-                    .ToList();
-
-                Assert.Contains(infos, m => m.Contains("7"));
-            }
-            finally
-            {
-                ClearEnvVars();
-            }
-        }
         #endregion GetEnvironmentVariablesTests
 
         #region SingletonLockTest
@@ -787,8 +604,8 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
         public async Task Run_WhenNoCorpIDsAvailable_ReturnsEarlyWithoutProcessingDevices()
         {
             // Arrange – counter is at full capacity
-            SetSyncEnabled(maxCorpIds: 100);
-            var db = MakeSyncDb();
+            SetSyncEnabled();
+            var db = MakeSyncDb(corpIdCap: 100);
             db.Counter = new CorpIDCounter(0) { CorpIDCount = 100 };
 
             var sut = CreateSut(db: db);
@@ -839,8 +656,8 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
         public async Task Run_WhenReservationReturnsZero_ReturnsEarlyWithoutProcessingDevices()
         {
             // Arrange – counter already at capacity at the time of reservation
-            SetSyncEnabled(maxCorpIds: 50);
-            var db = MakeSyncDb();
+            SetSyncEnabled();
+            var db = MakeSyncDb(corpIdCap: 50);
             db.Counter = new CorpIDCounter(0) { CorpIDCount = 49 }; // 1 available initially
 
             // After GetAvailableCorpIDCount (reports 1), we push the counter to full before Reserve
@@ -1049,9 +866,9 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
         public async Task Run_SyncingDevice_SuccessfulSync_SetsDeviceStateAndIncrementsCorpIDCount()
         {
             // Arrange
-            SetSyncEnabled(maxCorpIds: 100);
+            SetSyncEnabled();
             var device = MakeDevice();
-            var db = MakeSyncDb(syncingDevices: new List<Device> { device });
+            var db = MakeSyncDb(corpIdCap: 100, syncingDevices: new List<Device> { device });
             var graph = new StubGraphBetaService();
             graph.OnAdd = (_, _) => Task.FromResult(new ImportedDeviceIdentity
             {
@@ -1095,9 +912,10 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
         public async Task Run_SyncingDevice_GraphAddFails_DbUpdateSucceeds_CorpIDCountUnchangedAndStatusAdded()
         {
             // Arrange
-            SetSyncEnabled(maxRetries: 5);
+            SetSyncEnabled();
             var device = MakeDevice(failureCount: 0);
             var db = MakeSyncDb(syncingDevices: new List<Device> { device });
+            db.Settings.MaxCorpIdRetries = 5;
             var graph = new StubGraphBetaService();
             graph.OnAdd = (_, _) => throw new InvalidOperationException("graph unavailable");
             // OnUpdateDevice is default – succeeds
@@ -1127,10 +945,11 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
         [Fact]
         public async Task Run_GraphAddFails_BelowMaxRetries_DoesNotMarkDeviceAsFailed()
         {
-            // Arrange – MAX_CORPID_RETRIES=3, failureCount starts at 2 (< 3)
-            SetSyncEnabled(maxRetries: 3);
+            // Arrange - database retry limit is 3, failureCount starts at 2 (< 3)
+            SetSyncEnabled();
             var device = MakeDevice(failureCount: 2);
             var db = MakeSyncDb(syncingDevices: new List<Device> { device });
+            db.Settings.MaxCorpIdRetries = 3;
             var graph = new StubGraphBetaService();
             graph.OnAdd = (_, _) => throw new InvalidOperationException("graph error");
 
@@ -1156,10 +975,11 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
         [Fact]
         public async Task Run_GraphAddFails_AboveMaxRetries_MarksDeviceAsFailed()
         {
-            // Arrange – MAX_CORPID_RETRIES=3, failureCount starts at 3 (will become 4 > 3)
-            SetSyncEnabled(maxRetries: 3);
+            // Arrange - database retry limit is 3, failureCount starts at 3 (will become 4 > 3)
+            SetSyncEnabled();
             var device = MakeDevice(failureCount: 3);
             var db = MakeSyncDb(syncingDevices: new List<Device> { device });
+            db.Settings.MaxCorpIdRetries = 3;
             var graph = new StubGraphBetaService();
             graph.OnAdd = (_, _) => throw new InvalidOperationException("graph error");
 
@@ -1330,9 +1150,9 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
         public async Task Run_UpdateDeviceThrowsNotFound_RollsBackCorpId()
         {
             // Arrange
-            SetSyncEnabled(maxCorpIds: 10);
+            SetSyncEnabled();
             var device = MakeDevice();
-            var db = MakeSyncDb(syncingDevices: new List<Device> { device });
+            var db = MakeSyncDb(corpIdCap: 10, syncingDevices: new List<Device> { device });
             var graph = new StubGraphBetaService();
             graph.OnAdd = (_, _) => Task.FromResult(new ImportedDeviceIdentity
             {
@@ -1370,9 +1190,9 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
         public async Task Run_UpdateDeviceThrowsPreconditionFailed_CurrentDeviceDeleting_RollsBackCorpId()
         {
             // Arrange
-            SetSyncEnabled(maxCorpIds: 10);
+            SetSyncEnabled();
             var device = MakeDevice();
-            var db = MakeSyncDb(syncingDevices: new List<Device> { device });
+            var db = MakeSyncDb(corpIdCap: 10, syncingDevices: new List<Device> { device });
             var graph = new StubGraphBetaService();
             graph.OnAdd = (_, _) => Task.FromResult(new ImportedDeviceIdentity
             {
@@ -1696,9 +1516,9 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
         public async Task Run_WhenNowAvailablePositive_LogsInfoAboutAvailableSlots()
         {
             // Arrange
-            SetSyncEnabled(maxCorpIds: 100);
+            SetSyncEnabled();
             var device = MakeDevice();
-            var db = MakeSyncDb(syncingDevices: new List<Device> { device });
+            var db = MakeSyncDb(corpIdCap: 100, syncingDevices: new List<Device> { device });
             var logFactory = new RecordingLoggerFactory();
 
             var sut = CreateSut(loggerFactory: logFactory, db: db);
@@ -1728,9 +1548,9 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
         public async Task Run_WhenNowAvailableZero_LogsWarningAboutAvailableSlots()
         {
             // Arrange – set cap to 1, sync 1 device → nowAvailable = 0
-            SetSyncEnabled(maxCorpIds: 1);
+            SetSyncEnabled();
             var device = MakeDevice();
-            var db = MakeSyncDb(syncingDevices: new List<Device> { device });
+            var db = MakeSyncDb(corpIdCap: 1, syncingDevices: new List<Device> { device });
             db.Counter = new CorpIDCounter(0) { CorpIDCount = 0, CorpIDReserve = 0 };
             var logFactory = new RecordingLoggerFactory();
 

@@ -590,6 +590,10 @@ public class AddNotSyncingDevicesInEnabledTagsTests
     /// </summary>
     private sealed class Section2DbService : ICosmosDbService
     {
+        public Task<SystemSettings> GetSystemSettingsAsync() => Task.FromResult(new SystemSettings
+            { MaxCorpIdsAllowed = 5000, ReconcileSyncBatchSize = 100 });
+        public Task<int> GetMaxCorpIdsAllowedAsync() => throw new NotImplementedException();
+
         private readonly Device _device;
 
         public Section2DbService(Device device)

@@ -74,30 +74,20 @@ public class DeviceDeletionTests
     // GetEnvironmentVariables tests
     // ====================================================================
 
-    /// <summary>
-    /// Verifies that GetEnvironmentVariables sets _MaxCorpIDsAllowed to the expected value.
-    /// Invalid, missing, zero, and negative inputs fall back to the default of 10000;
-    /// a valid positive value is used directly.
-    /// </summary>
-    [Theory]
-    [InlineData(null, 10000)]           // not set → default
-    [InlineData("not-a-number", 10000)] // unparseable → default
-    [InlineData("0", 10000)]            // zero (must be > 0) → default
-    [InlineData("-100", 10000)]         // negative → default
-    [InlineData("5000", 5000)]          // valid positive → used as-is
-    public void GetEnvironmentVariables_SetsMaxCorpIDsAllowedFromEnvVar(string? envVarValue, int expectedMax)
+    [Fact]
+    public async Task Run_WhenSettingsChange_RefreshesDatabaseCapacity()
     {
-        // Arrange
-        Environment.SetEnvironmentVariable("MAX_CORPIDS_ALLOWED", envVarValue);
-        var sut = CreateSut();
-
+        Environment.SetEnvironmentVariable("MAX_CORPIDS_ALLOWED", "99999");
+        var db = new FakeDbService();
+        var sut = CreateSut(dbService: db);
         try
         {
-            // Act
-            sut.GetEnvironmentVariables();
-
-            // Assert
-            Assert.Equal(expectedMax, GetMaxCorpIDsAllowed(sut));
+            await sut.Run(CreateTimerInfo());
+            Assert.Equal(10000, GetMaxCorpIDsAllowed(sut));
+            db.Settings.MaxCorpIdsAllowed = 5000;
+            await sut.Run(CreateTimerInfo());
+            Assert.Equal(5000, GetMaxCorpIDsAllowed(sut));
+            Assert.Equal(2, db.SettingsReadCount);
         }
         finally
         {
@@ -135,6 +125,20 @@ public class DeviceDeletionTests
     // ====================================================================
     // Early Exits
     // ====================================================================
+
+    [Theory]
+    [InlineData(System.Net.HttpStatusCode.NotFound)]
+    [InlineData(System.Net.HttpStatusCode.ServiceUnavailable)]
+    public async Task Run_WhenSettingsCannotBeRead_DoesNotProcessDevices(System.Net.HttpStatusCode statusCode)
+    {
+        var dbService = new FakeDbService { SettingsException = CreateCosmosException(statusCode) };
+        var sut = CreateSut(dbService: dbService);
+
+        await sut.Run(CreateTimerInfo());
+
+        Assert.Equal(0, dbService.GetDevicesCallCount);
+        Assert.Equal(0, dbService.DeleteDeviceCallCount);
+    }
 
     /// <summary>
     /// Verifies that Run exits without deleting any devices when GetDevicesMarkedForDeletion throws an exception.
@@ -511,17 +515,16 @@ public class DeviceDeletionTests
     }
 
     // ====================================================================
-    // Run – env var integration through Run
+    // Run - database settings integration
     // ====================================================================
 
     /// <summary>
-    /// Verifies that Run uses a MAX_CORPIDS_ALLOWED environment variable during capacity release.
+    /// Verifies that Run uses the database capacity limit during capacity release.
     /// </summary>
     [Fact]
-    public async Task Run_WhenMaxCorpIDsAllowedEnvVarIsSet_UsesCustomCapInCapacityRelease()
+    public async Task Run_WhenDatabaseCapacityIsSet_UsesCustomCapInCapacityRelease()
     {
         // Arrange – setting a large cap so all deletions are within capacity
-        Environment.SetEnvironmentVariable("MAX_CORPIDS_ALLOWED", "99999");
         var device = new Device
         {
             Make = "Dell",
@@ -534,23 +537,15 @@ public class DeviceDeletionTests
         {
             DevicesToReturn = new List<Device> { device },
             Counter = new CorpIDCounter(0) { CorpIDCount = 100 },
+            Settings = new SystemSettings { MaxCorpIdsAllowed = 99999, CorpIdWarningThresholdPercent = 90 },
         };
         var graphService = new FakeGraphBetaService { DeleteResult = DeleteCorpIdResult.Success };
         var sut = CreateSut(dbService: dbService, graphBetaService: graphService);
         var timer = CreateTimerInfo();
 
-        try
-        {
-            // Act
-            await sut.Run(timer);
-
-            // Assert – counter decremented from 100 to 99
-            Assert.Equal(99, dbService.Counter.CorpIDCount);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("MAX_CORPIDS_ALLOWED", null);
-        }
+        await sut.Run(timer);
+        Assert.Equal(99, dbService.Counter.CorpIDCount);
+        Assert.Equal(99999, GetMaxCorpIDsAllowed(sut));
     }
 
 
@@ -592,6 +587,23 @@ public class DeviceDeletionTests
 
     private sealed class FakeDbService : ICosmosDbService
     {
+        public SystemSettings Settings { get; set; } = new()
+            { MaxCorpIdsAllowed = 10000, CorpIdWarningThresholdPercent = 90 };
+        public int SettingsReadCount { get; private set; }
+        public Exception? SettingsException { get; set; }
+
+        public Task<SystemSettings> GetSystemSettingsAsync() => throw new NotImplementedException();
+
+        public Task<int> GetMaxCorpIdsAllowedAsync()
+        {
+            SettingsReadCount++;
+            if (SettingsException is not null)
+            {
+                throw SettingsException;
+            }
+            return Task.FromResult(Settings.MaxCorpIdsAllowed);
+        }
+
         public List<Device> DevicesToReturn { get; set; } = new List<Device>();
         public Exception? GetDevicesException { get; set; }
         public Exception? DeleteDeviceException { get; set; }

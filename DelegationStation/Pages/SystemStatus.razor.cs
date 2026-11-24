@@ -27,12 +27,11 @@ namespace DelegationStation.Pages
 
         [Parameter] public int PageNumber { get; set; }
 
-        private const int DefaultMaxCorpIDsAllowed = 10000;
-
         private bool loading = true;
         private string errorMessage = string.Empty;
 
-        private int MaxCorpIDsAllowed { get; set; } = DefaultMaxCorpIDsAllowed;
+        private int MaxCorpIDsAllowed { get; set; }
+        private int CorpIdWarningThresholdPercent { get; set; }
         private int CorpIDCount { get; set; } = 0;
 
         // If the count exceeds the limit, display it as being at the limit.
@@ -55,7 +54,6 @@ namespace DelegationStation.Pages
             }
         }
 
-        // RED at or above 100%, Yellow above 90%, Green otherwise.
         private string UtilizationCssClass
         {
             get
@@ -70,7 +68,7 @@ namespace DelegationStation.Pages
                 {
                     return "text-danger fw-bold";
                 }
-                if (actualPercentage > 90)
+                if (actualPercentage >= CorpIdWarningThresholdPercent)
                 {
                     return "text-warning fw-bold";
                 }
@@ -82,7 +80,10 @@ namespace DelegationStation.Pages
         {
             try
             {
-                MaxCorpIDsAllowed = GetMaxCorpIDsAllowed();
+                var settings = await systemSettingsDBService.GetSystemSettingsAsync()
+                    ?? throw new InvalidOperationException("System settings were not found in the database.");
+                MaxCorpIDsAllowed = settings.MaxCorpIdsAllowed;
+                CorpIdWarningThresholdPercent = settings.CorpIdWarningThresholdPercent;
 
                 CorpIDCounter? counter = await corpIdDBService.GetCorpIDCounterAsync();
                 if (counter == null)
@@ -119,19 +120,6 @@ namespace DelegationStation.Pages
             await GetTags();
         }
 
-        private int GetMaxCorpIDsAllowed()
-        {
-            string? maxCorpIDsString = configuration["MAX_CORPIDS_ALLOWED"];
-            if (!int.TryParse(maxCorpIDsString, out int max) || max <= 0)
-            {
-                logger.LogWarning(
-                    "MAX_CORPIDS_ALLOWED configuration is not set or invalid. Using default value: {DefaultMax}.",
-                    DefaultMaxCorpIDsAllowed);
-                return DefaultMaxCorpIDsAllowed;
-            }
-
-            return max;
-        }
         private async Task GetTags()
         {
             Guid c = Guid.NewGuid();

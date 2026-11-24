@@ -28,6 +28,10 @@ namespace DelegationStation.Tests.Pages
             {
                 MaxCorpIdsAllowed = 5000,
                 CorpIdWarningThresholdPercent = 80,
+                MaxCorpIdRetries = 7,
+                AddNewDeviceBatchSize = 200,
+                ReconcileSyncBatchSize = 100,
+                ConfirmSyncIntervalHours = 48,
                 ExpireProcessedAfterDays = 30,
                 ExpireUnprocessedAfterDays = 15
             };
@@ -66,8 +70,103 @@ namespace DelegationStation.Tests.Pages
                 // Assert
                 Assert.IsTrue(cut.Markup.Contains("5000"), $"MaxCorpIdsAllowed should be rendered.\nActual:\n{cut.Markup}");
                 Assert.IsTrue(cut.Markup.Contains("80"), "CorpIdWarningThresholdPercent should be rendered.");
+                Assert.AreEqual("7", cut.Find("#MaxCorpIdRetries").GetAttribute("value"));
+                Assert.AreEqual("200", cut.Find("#AddNewDeviceBatchSize").GetAttribute("value"));
+                Assert.AreEqual("100", cut.Find("#ReconcileSyncBatchSize").GetAttribute("value"));
+                Assert.AreEqual("48", cut.Find("#ConfirmSyncIntervalHours").GetAttribute("value"));
                 Assert.IsTrue(cut.Markup.Contains("30"), "ExpireProcessedAfterDays should be rendered.");
                 Assert.IsTrue(cut.Markup.Contains("15"), "ExpireUnprocessedAfterDays should be rendered.");
+            }
+        }
+
+        [TestMethod]
+        public void ExistingSettingsWithoutNewFieldsShouldDisplayInitialValues()
+        {
+            using (ShimsContext.Create())
+            {
+                Guid defaultId = Guid.NewGuid();
+                SetupAdminAuthorization(defaultId);
+                var legacySettings = Newtonsoft.Json.JsonConvert.DeserializeObject<SettingsModel>(
+                    "{\"MaxCorpIdsAllowed\":5000,\"CorpIdWarningThresholdPercent\":80," +
+                    "\"ExpireProcessedAfterDays\":30,\"ExpireUnprocessedAfterDays\":15}");
+                Services.AddSingleton<ISystemSettingsDBService>(
+                    new DelegationStation.Interfaces.Fakes.StubISystemSettingsDBService
+                    {
+                        GetSystemSettingsAsync = () => Task.FromResult(legacySettings)
+                    });
+                Services.AddSingleton<IConfiguration>(CreateConfiguration(defaultId));
+
+                var cut = Render<SettingsPage>();
+
+                Assert.AreEqual("10", cut.Find("#MaxCorpIdRetries").GetAttribute("value"));
+                Assert.AreEqual("5000", cut.Find("#AddNewDeviceBatchSize").GetAttribute("value"));
+                Assert.AreEqual("1000", cut.Find("#ReconcileSyncBatchSize").GetAttribute("value"));
+                Assert.AreEqual("24", cut.Find("#ConfirmSyncIntervalHours").GetAttribute("value"));
+            }
+        }
+
+        [DataTestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void MissingOrFailedSettingsLoadShouldShowErrorAndNotAllowCreation(bool loadFails)
+        {
+            using (ShimsContext.Create())
+            {
+                Guid defaultId = Guid.NewGuid();
+                SetupAdminAuthorization(defaultId);
+
+                bool saveCalled = false;
+                var fakeSystemSettingsDBService = new DelegationStation.Interfaces.Fakes.StubISystemSettingsDBService()
+                {
+                    GetSystemSettingsAsync = () => loadFails
+                        ? Task.FromException<SettingsModel?>(new InvalidOperationException("Database unavailable."))
+                        : Task.FromResult<SettingsModel?>(null),
+                    AddOrUpdateSystemSettingsAsyncSystemSettings = (s) =>
+                    {
+                        saveCalled = true;
+                        return Task.FromResult(s);
+                    }
+                };
+
+                Services.AddSingleton<ISystemSettingsDBService>(fakeSystemSettingsDBService);
+                Services.AddSingleton<IConfiguration>(CreateConfiguration(defaultId));
+
+                var cut = Render<SettingsPage>();
+
+                var error = cut.Find(".alert-danger[role='alert']");
+                Assert.IsTrue(error.TextContent.Contains(loadFails
+                    ? "Error retrieving system settings."
+                    : "System settings have not been created."));
+                Assert.AreEqual(0, cut.FindAll("form").Count, "No form should be available without loaded settings.");
+                Assert.AreEqual(0, cut.FindAll("input, button").Count, "Users should not be able to enter or save new settings.");
+                Assert.IsFalse(saveCalled, "Missing or failed settings retrieval must not create settings.");
+            }
+        }
+
+        [TestMethod]
+        public void SettingsShouldNotBeEditableUntilLoaded()
+        {
+            using (ShimsContext.Create())
+            {
+                Guid defaultId = Guid.NewGuid();
+                SetupAdminAuthorization(defaultId);
+
+                var pendingSettings = new TaskCompletionSource<SettingsModel?>();
+                var fakeSystemSettingsDBService = new DelegationStation.Interfaces.Fakes.StubISystemSettingsDBService()
+                {
+                    GetSystemSettingsAsync = () => pendingSettings.Task
+                };
+
+                Services.AddSingleton<ISystemSettingsDBService>(fakeSystemSettingsDBService);
+                Services.AddSingleton<IConfiguration>(CreateConfiguration(defaultId));
+
+                var cut = Render<SettingsPage>();
+
+                Assert.AreEqual(0, cut.FindAll("form").Count, "The form must not be shown before existing settings are loaded.");
+
+                pendingSettings.SetResult(CreateSettings());
+                cut.WaitForAssertion(() =>
+                    Assert.AreEqual("5000", cut.Find("#MaxCorpIdsAllowed").GetAttribute("value")));
             }
         }
 
@@ -125,18 +224,42 @@ namespace DelegationStation.Tests.Pages
                 var cut = Render<SettingsPage>();
 
                 // Act
+                cut.Find("#MaxCorpIdRetries").Change("4");
+                cut.Find("#AddNewDeviceBatchSize").Change("300");
+                cut.Find("#ReconcileSyncBatchSize").Change("150");
+                cut.Find("#ConfirmSyncIntervalHours").Change("0");
                 cut.Find("button.btn-success").Click();
 
                 // Assert
                 Assert.IsNotNull(savedSettings, "Save should call the DB service to persist settings.");
                 Assert.AreEqual(5000, savedSettings!.MaxCorpIdsAllowed, "Persisted MaxCorpIdsAllowed should match the form value.");
+                Assert.AreEqual(4, savedSettings.MaxCorpIdRetries);
+                Assert.AreEqual(300, savedSettings.AddNewDeviceBatchSize);
+                Assert.AreEqual(150, savedSettings.ReconcileSyncBatchSize);
+                Assert.AreEqual(0, savedSettings.ConfirmSyncIntervalHours);
                 Assert.IsTrue(cut.Markup.Contains("System settings saved."),
                     $"A success message should be shown after saving.\nActual:\n{cut.Markup}");
             }
         }
 
-        [TestMethod]
-        public void NonIntegerInputShouldShowValidationErrorAndNotSave()
+        [DataTestMethod]
+        [DataRow("#MaxCorpIdsAllowed", "abc", "Enter a positive whole number.")]
+        [DataRow("#MaxCorpIdsAllowed", "2147483648", "Enter a positive whole number no greater than 2147483647.")]
+        [DataRow("#CorpIdWarningThresholdPercent", "101", "Enter a whole number between 1 and 100.")]
+        [DataRow("#CorpIdWarningThresholdPercent", "99999999999999999999", "Enter a whole number between 1 and 100.")]
+        [DataRow("#MaxCorpIdRetries", "0", "Enter a positive whole number.")]
+        [DataRow("#MaxCorpIdRetries", "abc", "Enter a positive whole number.")]
+        [DataRow("#MaxCorpIdRetries", "2147483648", "Enter a positive whole number no greater than 2147483647.")]
+        [DataRow("#AddNewDeviceBatchSize", "0", "Enter a positive whole number.")]
+        [DataRow("#AddNewDeviceBatchSize", "2147483648", "Enter a positive whole number no greater than 2147483647.")]
+        [DataRow("#ReconcileSyncBatchSize", "-1", "Enter a positive whole number.")]
+        [DataRow("#ReconcileSyncBatchSize", "abc", "Enter a positive whole number.")]
+        [DataRow("#ReconcileSyncBatchSize", "2147483648", "Enter a positive whole number no greater than 2147483647.")]
+        [DataRow("#ConfirmSyncIntervalHours", "-1", "Enter a non-negative whole number.")]
+        [DataRow("#ConfirmSyncIntervalHours", "1.5", "Enter a non-negative whole number.")]
+        [DataRow("#ConfirmSyncIntervalHours", "", "Enter a non-negative whole number.")]
+        [DataRow("#ConfirmSyncIntervalHours", "2147483648", "Enter a non-negative whole number no greater than 2147483647.")]
+        public void InvalidInputShouldShowValidationErrorAndNotSave(string field, string value, string error)
         {
             using (ShimsContext.Create())
             {
@@ -161,11 +284,11 @@ namespace DelegationStation.Tests.Pages
                 var cut = Render<SettingsPage>();
 
                 // Act
-                cut.Find("#MaxCorpIdsAllowed").Change("abc");
+                cut.Find(field).Change(value);
                 cut.Find("button.btn-success").Click();
 
                 // Assert
-                Assert.IsTrue(cut.Markup.Contains("Enter a positive whole number."),
+                Assert.IsTrue(cut.Markup.Contains(error),
                     $"A validation error should be shown for non-integer input.\nActual:\n{cut.Markup}");
                 Assert.IsFalse(saveCalled, "Save should not be called when a field is invalid.");
             }

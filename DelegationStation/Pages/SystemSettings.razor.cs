@@ -24,9 +24,10 @@ namespace DelegationStation.Pages
         [Inject]
         private ILogger<SystemSettings> logger { get; set; } = default!;
 
-        private DelegationStationShared.Models.SystemSettings settings = new DelegationStationShared.Models.SystemSettings();
+        private DelegationStationShared.Models.SystemSettings? settings;
         private SystemSettingsModel model = new SystemSettingsModel();
         private string userMessage = string.Empty;
+        private const string MissingSettingsError = "Error: System settings have not been created. Initialize the system settings in Cosmos DB.";
 
         protected override async Task OnInitializedAsync()
         {
@@ -41,13 +42,20 @@ namespace DelegationStation.Pages
             Guid c = Guid.NewGuid();
             try
             {
-                settings = await systemSettingsDBService.GetSystemSettingsAsync() ?? new DelegationStationShared.Models.SystemSettings();
+                settings = await systemSettingsDBService.GetSystemSettingsAsync();
+                if (settings is null)
+                {
+                    logger.LogError($"Correlation Id: {c}\n{MissingSettingsError}\nUser: {userName} {userId}");
+                    userMessage = MissingSettingsError;
+                    return;
+                }
             }
             catch (Exception ex)
             {
                 string message = $"Correlation Id: {c.ToString()}\nError retrieving system settings.";
                 logger.LogError(ex, $"{message}\nUser: {userName} {userId}");
                 userMessage = message;
+                return;
             }
 
             model = SystemSettingsModel.FromSettings(settings);
@@ -56,6 +64,13 @@ namespace DelegationStation.Pages
         private async Task Save()
         {
             Guid c = Guid.NewGuid();
+            if (settings is null)
+            {
+                logger.LogError($"Correlation Id: {c}\nCannot save system settings because no existing settings were loaded.\nUser: {userName} {userId}");
+                userMessage = MissingSettingsError;
+                return;
+            }
+
             model.ApplyTo(settings);
             try
             {
@@ -73,8 +88,11 @@ namespace DelegationStation.Pages
 
         private void Cancel()
         {
-            model = SystemSettingsModel.FromSettings(settings);
-            userMessage = string.Empty;
+            if (settings is not null)
+            {
+                model = SystemSettingsModel.FromSettings(settings);
+                userMessage = string.Empty;
+            }
         }
 
         private const string PositiveIntegerPattern = "^[1-9][0-9]*$";
@@ -84,11 +102,33 @@ namespace DelegationStation.Pages
         {
             [Required(ErrorMessage = PositiveIntegerError)]
             [RegularExpression(PositiveIntegerPattern, ErrorMessage = PositiveIntegerError)]
+            [Range(1d, int.MaxValue, ErrorMessage = "Enter a positive whole number no greater than 2147483647.")]
             public string MaxCorpIdsAllowed { get; set; } = string.Empty;
 
             [Required(ErrorMessage = PositiveIntegerError)]
             [RegularExpression(PositiveIntegerPattern, ErrorMessage = PositiveIntegerError)]
+            [Range(1d, 100d, ErrorMessage = "Enter a whole number between 1 and 100.")]
             public string CorpIdWarningThresholdPercent { get; set; } = string.Empty;
+
+            [Required(ErrorMessage = PositiveIntegerError)]
+            [RegularExpression(PositiveIntegerPattern, ErrorMessage = PositiveIntegerError)]
+            [Range(1d, int.MaxValue, ErrorMessage = "Enter a positive whole number no greater than 2147483647.")]
+            public string MaxCorpIdRetries { get; set; } = string.Empty;
+
+            [Required(ErrorMessage = PositiveIntegerError)]
+            [RegularExpression(PositiveIntegerPattern, ErrorMessage = PositiveIntegerError)]
+            [Range(1d, int.MaxValue, ErrorMessage = "Enter a positive whole number no greater than 2147483647.")]
+            public string AddNewDeviceBatchSize { get; set; } = string.Empty;
+
+            [Required(ErrorMessage = PositiveIntegerError)]
+            [RegularExpression(PositiveIntegerPattern, ErrorMessage = PositiveIntegerError)]
+            [Range(1d, int.MaxValue, ErrorMessage = "Enter a positive whole number no greater than 2147483647.")]
+            public string ReconcileSyncBatchSize { get; set; } = string.Empty;
+
+            [Required(ErrorMessage = "Enter a non-negative whole number.")]
+            [RegularExpression("^(0|[1-9][0-9]*)$", ErrorMessage = "Enter a non-negative whole number.")]
+            [Range(0d, int.MaxValue, ErrorMessage = "Enter a non-negative whole number no greater than 2147483647.")]
+            public string ConfirmSyncIntervalHours { get; set; } = string.Empty;
 
             [Required(ErrorMessage = PositiveIntegerError)]
             [RegularExpression(PositiveIntegerPattern, ErrorMessage = PositiveIntegerError)]
@@ -104,6 +144,10 @@ namespace DelegationStation.Pages
                 {
                     MaxCorpIdsAllowed = ToFieldValue(settings.MaxCorpIdsAllowed),
                     CorpIdWarningThresholdPercent = ToFieldValue(settings.CorpIdWarningThresholdPercent),
+                    MaxCorpIdRetries = ToFieldValue(settings.MaxCorpIdRetries),
+                    AddNewDeviceBatchSize = ToFieldValue(settings.AddNewDeviceBatchSize),
+                    ReconcileSyncBatchSize = ToFieldValue(settings.ReconcileSyncBatchSize),
+                    ConfirmSyncIntervalHours = settings.ConfirmSyncIntervalHours.ToString(),
                     ExpireProcessedAfterDays = ToFieldValue(settings.ExpireProcessedAfterDays),
                     ExpireUnprocessedAfterDays = ToFieldValue(settings.ExpireUnprocessedAfterDays)
                 };
@@ -113,6 +157,10 @@ namespace DelegationStation.Pages
             {
                 settings.MaxCorpIdsAllowed = int.Parse(MaxCorpIdsAllowed);
                 settings.CorpIdWarningThresholdPercent = int.Parse(CorpIdWarningThresholdPercent);
+                settings.MaxCorpIdRetries = int.Parse(MaxCorpIdRetries);
+                settings.AddNewDeviceBatchSize = int.Parse(AddNewDeviceBatchSize);
+                settings.ReconcileSyncBatchSize = int.Parse(ReconcileSyncBatchSize);
+                settings.ConfirmSyncIntervalHours = int.Parse(ConfirmSyncIntervalHours);
                 settings.ExpireProcessedAfterDays = int.Parse(ExpireProcessedAfterDays);
                 settings.ExpireUnprocessedAfterDays = int.Parse(ExpireUnprocessedAfterDays);
                 settings.ModifiedDT = DateTime.UtcNow;
