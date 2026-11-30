@@ -14,7 +14,7 @@
                     System Settings
                 </div>
                 <div class="card-body">
-                    <EditForm Model="@model" OnValidSubmit="Save">
+                    <EditForm Model="@settingsForm" OnValidSubmit="Save">
                         <DataAnnotationsValidator />
 
                         <div class="mb-3">
@@ -22,8 +22,8 @@
                             <InputText id="MaxCorpIdsAllowed"
                                        inputmode="numeric"
                                        class="form-control"
-                                       @bind-Value="model.MaxCorpIdsAllowed" />
-                            <ValidationMessage For="@(() => model.MaxCorpIdsAllowed)" class="text-danger" />
+                                       @bind-Value="settingsForm.MaxCorpIdsAllowed" />
+                            <ValidationMessage For="@(() => settingsForm.MaxCorpIdsAllowed)" class="text-danger" />
                         </div>
 
                         <div class="mb-3">
@@ -31,8 +31,8 @@
                             <InputText id="CorpIdWarningThresholdPercent"
                                        inputmode="numeric"
                                        class="form-control"
-                                       @bind-Value="model.CorpIdWarningThresholdPercent" />
-                            <ValidationMessage For="@(() => model.CorpIdWarningThresholdPercent)" class="text-danger" />
+                                       @bind-Value="settingsForm.CorpIdWarningThresholdPercent" />
+                            <ValidationMessage For="@(() => settingsForm.CorpIdWarningThresholdPercent)" class="text-danger" />
                         </div>
 
                         <div class="mb-3">
@@ -40,8 +40,8 @@
                             <InputText id="MaxCorpIdRetries"
                                        inputmode="numeric"
                                        class="form-control"
-                                       @bind-Value="model.MaxCorpIdRetries" />
-                            <ValidationMessage For="@(() => model.MaxCorpIdRetries)" class="text-danger" />
+                                       @bind-Value="settingsForm.MaxCorpIdRetries" />
+                            <ValidationMessage For="@(() => settingsForm.MaxCorpIdRetries)" class="text-danger" />
                         </div>
 
                         <div class="mb-3">
@@ -49,8 +49,8 @@
                             <InputText id="AddNewDeviceBatchSize"
                                        inputmode="numeric"
                                        class="form-control"
-                                       @bind-Value="model.AddNewDeviceBatchSize" />
-                            <ValidationMessage For="@(() => model.AddNewDeviceBatchSize)" class="text-danger" />
+                                       @bind-Value="settingsForm.AddNewDeviceBatchSize" />
+                            <ValidationMessage For="@(() => settingsForm.AddNewDeviceBatchSize)" class="text-danger" />
                         </div>
 
                         <div class="mb-3">
@@ -58,8 +58,8 @@
                             <InputText id="ReconcileSyncBatchSize"
                                        inputmode="numeric"
                                        class="form-control"
-                                       @bind-Value="model.ReconcileSyncBatchSize" />
-                            <ValidationMessage For="@(() => model.ReconcileSyncBatchSize)" class="text-danger" />
+                                       @bind-Value="settingsForm.ReconcileSyncBatchSize" />
+                            <ValidationMessage For="@(() => settingsForm.ReconcileSyncBatchSize)" class="text-danger" />
                         </div>
 
                         <div class="mb-3">
@@ -67,8 +67,8 @@
                             <InputText id="ConfirmSyncIntervalHours"
                                        inputmode="numeric"
                                        class="form-control"
-                                       @bind-Value="model.ConfirmSyncIntervalHours" />
-                            <ValidationMessage For="@(() => model.ConfirmSyncIntervalHours)" class="text-danger" />
+                                       @bind-Value="settingsForm.ConfirmSyncIntervalHours" />
+                            <ValidationMessage For="@(() => settingsForm.ConfirmSyncIntervalHours)" class="text-danger" />
                         </div>
 
                         <div class="mb-3">
@@ -76,8 +76,8 @@
                             <InputText id="ExpireProcessedAfterDays"
                                        inputmode="numeric"
                                        class="form-control"
-                                       @bind-Value="model.ExpireProcessedAfterDays" />
-                            <ValidationMessage For="@(() => model.ExpireProcessedAfterDays)" class="text-danger" />
+                                       @bind-Value="settingsForm.ExpireProcessedAfterDays" />
+                            <ValidationMessage For="@(() => settingsForm.ExpireProcessedAfterDays)" class="text-danger" />
                         </div>
 
                         <div class="mb-3">
@@ -85,8 +85,8 @@
                             <InputText id="ExpireUnprocessedAfterDays"
                                        inputmode="numeric"
                                        class="form-control"
-                                       @bind-Value="model.ExpireUnprocessedAfterDays" />
-                            <ValidationMessage For="@(() => model.ExpireUnprocessedAfterDays)" class="text-danger" />
+                                       @bind-Value="settingsForm.ExpireUnprocessedAfterDays" />
+                            <ValidationMessage For="@(() => settingsForm.ExpireUnprocessedAfterDays)" class="text-danger" />
                         </div>
 
                         <div class="mt-4">

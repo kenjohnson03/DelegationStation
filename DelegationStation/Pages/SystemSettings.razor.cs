@@ -25,7 +25,7 @@ namespace DelegationStation.Pages
         private ILogger<SystemSettings> logger { get; set; } = default!;
 
         private DelegationStationShared.Models.SystemSettings? settings;
-        private SystemSettingsModel model = new SystemSettingsModel();
+        private SystemSettingsModel settingsForm = new SystemSettingsModel();
         private string userMessage = string.Empty;
         private const string MissingSettingsError = "Error: System settings have not been created. Initialize the system settings in Cosmos DB.";
 
@@ -58,7 +58,7 @@ namespace DelegationStation.Pages
                 return;
             }
 
-            model = SystemSettingsModel.FromSettings(settings);
+            settingsForm = SystemSettingsModel.FromSettings(settings);
         }
 
         private async Task Save()
@@ -71,11 +71,26 @@ namespace DelegationStation.Pages
                 return;
             }
 
-            model.ApplyTo(settings);
             try
             {
-                settings = await systemSettingsDBService.AddOrUpdateSystemSettingsAsync(settings);
-                model = SystemSettingsModel.FromSettings(settings);
+                var updatedSettings = new DelegationStationShared.Models.SystemSettings
+                {
+                    Id = settings.Id,
+                    PartitionKey = settings.PartitionKey,
+                    CreatedDT = settings.CreatedDT,
+                    ETag = settings.ETag
+                };
+                settingsForm.ApplyTo(updatedSettings);
+                var savedSettings = await systemSettingsDBService.AddOrUpdateSystemSettingsAsync(updatedSettings);
+                var changes = GetSettingChanges(settings, savedSettings);
+                settings = savedSettings;
+                settingsForm = SystemSettingsModel.FromSettings(settings);
+                if (changes.Count > 0)
+                {
+                    logger.LogInformation(
+                        "System settings changed: {Changes}\nUser: {UserName} {UserId}\nCorrelation Id: {CorrelationId}",
+                        string.Join("; ", changes), userName, userId, c);
+                }
                 userMessage = "System settings saved.";
             }
             catch (Exception ex)
@@ -86,11 +101,32 @@ namespace DelegationStation.Pages
             }
         }
 
+        private static List<string> GetSettingChanges(
+            DelegationStationShared.Models.SystemSettings original,
+            DelegationStationShared.Models.SystemSettings updated)
+        {
+            (string Name, int OldValue, int NewValue)[] values =
+            {
+                (nameof(original.MaxCorpIdsAllowed), original.MaxCorpIdsAllowed, updated.MaxCorpIdsAllowed),
+                (nameof(original.CorpIdWarningThresholdPercent), original.CorpIdWarningThresholdPercent, updated.CorpIdWarningThresholdPercent),
+                (nameof(original.MaxCorpIdRetries), original.MaxCorpIdRetries, updated.MaxCorpIdRetries),
+                (nameof(original.AddNewDeviceBatchSize), original.AddNewDeviceBatchSize, updated.AddNewDeviceBatchSize),
+                (nameof(original.ReconcileSyncBatchSize), original.ReconcileSyncBatchSize, updated.ReconcileSyncBatchSize),
+                (nameof(original.ConfirmSyncIntervalHours), original.ConfirmSyncIntervalHours, updated.ConfirmSyncIntervalHours),
+                (nameof(original.ExpireProcessedAfterDays), original.ExpireProcessedAfterDays, updated.ExpireProcessedAfterDays),
+                (nameof(original.ExpireUnprocessedAfterDays), original.ExpireUnprocessedAfterDays, updated.ExpireUnprocessedAfterDays)
+            };
+
+            return values.Where(value => value.OldValue != value.NewValue)
+                .Select(value => $"{value.Name}: {value.OldValue} -> {value.NewValue}")
+                .ToList();
+        }
+
         private void Cancel()
         {
             if (settings is not null)
             {
-                model = SystemSettingsModel.FromSettings(settings);
+                settingsForm = SystemSettingsModel.FromSettings(settings);
                 userMessage = string.Empty;
             }
         }

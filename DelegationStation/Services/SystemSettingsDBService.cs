@@ -10,6 +10,7 @@ namespace DelegationStation.Services
     {
         private readonly ILogger<SystemSettingsDBService> _logger;
         private readonly Container _container;
+        private readonly Task _initializationTask;
 
         public SystemSettingsDBService(IConfiguration configuration, ILogger<SystemSettingsDBService> logger)
         {
@@ -57,11 +58,19 @@ namespace DelegationStation.Services
                     connectionString: configuration.GetSection("COSMOS_CONNECTION_STRING").Value!
                 );
             }
-            ConfigureCosmosDatabase(client, dbName, containerName);
+            _initializationTask = ConfigureCosmosDatabase(client, dbName, containerName);
             this._container = client.GetContainer(dbName, containerName);
         }
 
-        public async void ConfigureCosmosDatabase(CosmosClient client, string databaseName, string containerName)
+        internal SystemSettingsDBService(CosmosClient client, string databaseName, string containerName,
+            ILogger<SystemSettingsDBService> logger)
+        {
+            _logger = logger;
+            _initializationTask = ConfigureCosmosDatabase(client, databaseName, containerName);
+            _container = client.GetContainer(databaseName, containerName);
+        }
+
+        public async Task ConfigureCosmosDatabase(CosmosClient client, string databaseName, string containerName)
         {
             DatabaseResponse database = await client.CreateDatabaseIfNotExistsAsync(databaseName);
             await database.Database.CreateContainerIfNotExistsAsync(containerName, "/PartitionKey");
@@ -71,6 +80,7 @@ namespace DelegationStation.Services
         {
             try
             {
+                await _initializationTask;
                 ItemResponse<SystemSettings> response = await this._container.ReadItemAsync<SystemSettings>(
                     "system-settings", new PartitionKey("SystemSettings"));
                 return response.Resource;
@@ -89,6 +99,7 @@ namespace DelegationStation.Services
             }
 
             systemSettings.ModifiedDT = DateTime.UtcNow;
+            await _initializationTask;
             ItemResponse<SystemSettings> response = await this._container.UpsertItemAsync<SystemSettings>(systemSettings);
             return response;
         }
