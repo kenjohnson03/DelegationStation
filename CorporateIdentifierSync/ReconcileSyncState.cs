@@ -49,36 +49,6 @@ namespace CorporateIdentifierSync
             {
                 _logger.DSLogError("EnableCorpIDSync not set or not a valid boolean. Defaulting to disabled.", fullMethodName);
             }
-
-            //
-            // Get batch size for reconciling devices
-            //
-            _BatchSize = 1000;
-            string batchSizeString = Environment.GetEnvironmentVariable("ReconcileSyncBatchSize");
-            if (!int.TryParse(batchSizeString, out int bs) || bs <= 0)
-            {
-                _logger.DSLogWarning($"ReconcileSyncBatchSize is not set or invalid. Using default value: {_BatchSize}.", fullMethodName);
-            }
-            else
-            {
-                _BatchSize = bs;
-                _logger.DSLogInformation($"Using ReconcileSyncBatchSize: {_BatchSize}.", fullMethodName);
-            }
-
-            //
-            // Get maximum allowed Corporate ID entries
-            //
-            _MaxCorpIDsAllowed = 10000;
-            string maxCorpIDsString = Environment.GetEnvironmentVariable("MAX_CORPIDS_ALLOWED");
-            if (!int.TryParse(maxCorpIDsString, out int max) || max <= 0)
-            {
-                _logger.DSLogError($"MAX_CORPIDS_ALLOWED is not set or invalid. Using default value: {_MaxCorpIDsAllowed}.", fullMethodName);
-            }
-            else
-            {
-                _MaxCorpIDsAllowed = max;
-                _logger.DSLogInformation($"Maximum allowed Corporate Identifiers for the tenant is set to: {_MaxCorpIDsAllowed}.", fullMethodName);
-            }
         }
 
         [Function("ReconcileSyncState")]
@@ -103,6 +73,20 @@ namespace CorporateIdentifierSync
             }
 
             GetEnvironmentVariables();
+            try
+            {
+                var systemSettings = await _dbService.GetSystemSettingsAsync();
+                _MaxCorpIDsAllowed = systemSettings.MaxCorpIdsAllowed;
+                _BatchSize = systemSettings.ReconcileSyncBatchSize;
+            }
+            catch (Exception ex)
+            {
+                _logger.DSLogException("Failed to retrieve system settings. Exiting function.", ex, fullMethodName);
+                return;
+            }
+
+            _logger.DSLogInformation($"Maximum allowed Corporate Identifiers for the tenant is set to: {_MaxCorpIDsAllowed}.", fullMethodName);
+            _logger.DSLogInformation($"Using ReconcileSyncBatchSize: {_BatchSize}.", fullMethodName);
 
             //
             // Check if syncing is enabled via environment variable before doing any work

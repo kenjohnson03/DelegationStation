@@ -30,29 +30,6 @@ namespace CorporateIdentifierSync
             _singletonLock = singletonLock;
         }
 
-        public void GetEnvironmentVariables()
-        {
-            string methodName = ExtensionHelper.GetMethodName() ?? "";
-            string className = this.GetType().Name;
-            string fullMethodName = className + "." + methodName;
-
-
-            //
-            // Get maximum allowed Corporate ID entries
-            //
-            _MaxCorpIDsAllowed = 10000;
-            string maxCorpIDsString = Environment.GetEnvironmentVariable("MAX_CORPIDS_ALLOWED");
-            if (!int.TryParse(maxCorpIDsString, out int max) || max <= 0)
-            {
-                _logger.DSLogError($"MAX_CORPIDS_ALLOWED is not set or invalid. Using default value: {_MaxCorpIDsAllowed}.", fullMethodName);
-            }
-            else
-            {
-                _MaxCorpIDsAllowed = max;
-                _logger.DSLogInformation($"Maximum allowed Corporate Identifiers for the tenant is set to: {_MaxCorpIDsAllowed}.", fullMethodName);
-            }
-        }
-
         [Function("DeviceDeletion")]
         public async Task Run([TimerTrigger("%DeleteDevicesTriggerTime%")] TimerInfo myTimer)
         {
@@ -73,7 +50,17 @@ namespace CorporateIdentifierSync
                 _logger.DSLogInformation("Next timer schedule at: " + myTimer.ScheduleStatus.Next, fullMethodName);
             }
 
-            GetEnvironmentVariables();
+            try
+            {
+                _MaxCorpIDsAllowed = await _dbService.GetMaxCorpIdsAllowedAsync();
+            }
+            catch (Exception ex)
+            {
+                _logger.DSLogException("Failed to retrieve system settings. Exiting function.", ex, fullMethodName);
+                return;
+            }
+
+            _logger.DSLogInformation($"Maximum allowed Corporate Identifiers for the tenant is set to: {_MaxCorpIDsAllowed}.", fullMethodName);
 
             //
             // Get All devices marked for deletion

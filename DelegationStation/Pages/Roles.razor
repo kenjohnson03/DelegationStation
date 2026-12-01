@@ -10,7 +10,7 @@
 @inject IAuthorizationService authorizationService
 
 
-@attribute [Authorize]
+@attribute [Authorize(Policy = "DelegationStationAdmin")]
 
 
 

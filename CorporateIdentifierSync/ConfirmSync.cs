@@ -19,7 +19,7 @@ namespace CorporateIdentifierSync
         private readonly IFunctionSingletonLock _singletonLock;
 
         private bool _IsCorpIDSyncEnabled;
-        private int _SyncIntervalHours;
+        private int _ConfirmSyncIntervalHours;
         private int _MaxCorpIDsAllowed;
 
         public ConfirmSync(
@@ -49,34 +49,6 @@ namespace CorporateIdentifierSync
             {
                 _logger.DSLogError("EnableCorpIDSync not set or not a valid boolean. Defaulting to disabled.", fullMethodName);
             }
-
-            //
-            // Get sync interval hours
-            //
-            _SyncIntervalHours = 0;
-            if (!int.TryParse(Environment.GetEnvironmentVariable("SyncIntervalHours"), out _SyncIntervalHours))
-            {
-                _logger.DSLogError("SyncIntervalHours is not set or not a valid integer. Defaulting to 0.", fullMethodName);
-            }
-            else
-            {
-                _logger.DSLogInformation($"Using SyncIntervalHours: {_SyncIntervalHours}.", fullMethodName);
-            }
-
-            //
-            // Get maximum allowed Corporate ID entries
-            //
-            _MaxCorpIDsAllowed = 10000;
-            string maxCorpIDsString = Environment.GetEnvironmentVariable("MAX_CORPIDS_ALLOWED");
-            if (!int.TryParse(maxCorpIDsString, out int max) || max <= 0)
-            {
-                _logger.DSLogError($"MAX_CORPIDS_ALLOWED is not set or invalid. Using default value: {_MaxCorpIDsAllowed}.", fullMethodName);
-            }
-            else
-            {
-                _MaxCorpIDsAllowed = max;
-                _logger.DSLogInformation($"Maximum allowed Corporate Identifiers for the tenant is set to: {_MaxCorpIDsAllowed}.", fullMethodName);
-            }
         }
 
         [Function("ConfirmSync")]
@@ -101,6 +73,20 @@ namespace CorporateIdentifierSync
             }
 
             GetEnvironmentVariables();
+            try
+            {
+                var systemSettings = await _dbService.GetSystemSettingsAsync();
+                _MaxCorpIDsAllowed = systemSettings.MaxCorpIdsAllowed;
+                _ConfirmSyncIntervalHours = systemSettings.ConfirmSyncIntervalHours;
+            }
+            catch (Exception ex)
+            {
+                _logger.DSLogException("Failed to retrieve system settings. Exiting function.", ex, fullMethodName);
+                return;
+            }
+
+            _logger.DSLogInformation($"Maximum allowed Corporate Identifiers for the tenant is set to: {_MaxCorpIDsAllowed}.", fullMethodName);
+            _logger.DSLogInformation($"Using ConfirmSyncIntervalHours: {_ConfirmSyncIntervalHours}.", fullMethodName);
 
             //
             //  We don't need to keep going if syncing is disabled
@@ -111,15 +97,7 @@ namespace CorporateIdentifierSync
                 return;
             }
 
-            //
-            // Validate sync interval. If invalid (0 from failed parse), log and exit.
-            //
-            if (_SyncIntervalHours < 0)
-            {
-                _logger.DSLogError("SyncIntervalHours is not set or invalid. Exiting.", fullMethodName);
-                return;
-            }
-            _logger.DSLogInformation($"Checking devices last synced over {_SyncIntervalHours} hours ago.", fullMethodName);
+            _logger.DSLogInformation($"Checking devices last synced over {_ConfirmSyncIntervalHours} hours ago.", fullMethodName);
 
             //
             // Only checking devices that are in tags with sync enabled.
@@ -135,7 +113,7 @@ namespace CorporateIdentifierSync
             //
             // Get all devices that were synced before the cutoff time, and filter to only those in sync-enabled tags.
             //
-            List<Device> candidates = await _dbService.GetSyncedDevicesSyncedBefore(DateTime.UtcNow.AddHours(-_SyncIntervalHours));
+            List<Device> candidates = await _dbService.GetSyncedDevicesSyncedBefore(DateTime.UtcNow.AddHours(-_ConfirmSyncIntervalHours));
             List<Device> devicesToCheck = candidates
                 .Where(d => d.Tags.Count > 0 && tagsWithSyncEnabled.Contains(d.Tags[0]))
                 .ToList();

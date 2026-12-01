@@ -79,6 +79,19 @@ namespace CorporateIdentifierSync.Services
 
 
 
+        public async Task<int> GetMaxCorpIdsAllowedAsync()
+        {
+            SystemSettings settings = await GetSystemSettingsAsync();
+            return settings.MaxCorpIdsAllowed;
+        }
+
+        public async Task<SystemSettings> GetSystemSettingsAsync()
+        {
+            ItemResponse<SystemSettings> response = await _container.ReadItemAsync<SystemSettings>(
+                "system-settings", new PartitionKey("SystemSettings"));
+            return response.Resource;
+        }
+
         public async Task<List<Device>> GetAddedDevices(int batchSize)
         {
             string methodName = ExtensionHelper.GetMethodName() ?? "";

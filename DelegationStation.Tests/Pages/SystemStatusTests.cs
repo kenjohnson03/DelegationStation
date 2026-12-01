@@ -24,17 +24,103 @@ namespace DelegationStation.Tests.Pages
             };
         }
 
-        private static IConfiguration CreateConfiguration(Guid defaultId, int? maxCorpIDsAllowed = null)
+        private void ConfigureSettings(Guid defaultId, int maxCorpIDsAllowed = 10000, int warningThresholdPercent = 90)
         {
             var myConfiguration = new Dictionary<string, string?>
             {
                 {"DefaultAdminGroupObjectId", defaultId.ToString()},
-                {"MAX_CORPIDS_ALLOWED", maxCorpIDsAllowed?.ToString()}
+                {"MAX_CORPIDS_ALLOWED", "99999"}
             };
 
-            return new ConfigurationBuilder()
+            Services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
                 .AddInMemoryCollection(myConfiguration)
-                .Build();
+                .Build());
+            Services.AddSingleton<ISystemSettingsDBService>(
+                new DelegationStation.Interfaces.Fakes.StubISystemSettingsDBService
+                {
+                    GetSystemSettingsAsync = () => Task.FromResult<DelegationStationShared.Models.SystemSettings?>(new()
+                    {
+                        MaxCorpIdsAllowed = maxCorpIDsAllowed,
+                        CorpIdWarningThresholdPercent = warningThresholdPercent
+                    })
+                });
+        }
+
+        private void ConfigureStatusPage()
+        {
+            var authContext = this.AddAuthorization();
+            authContext.SetAuthorized("TEST USER");
+            Services.AddSingleton<IDeviceTagDBService>(CreateTagService(new List<DeviceTag>()));
+            Services.AddSingleton<IDeviceDBService>(
+                new DelegationStation.Interfaces.Fakes.StubIDeviceDBService
+                {
+                    GetDevicesByTagAsyncString = _ => Task.FromResult(new List<Device>())
+                });
+            Services.AddSingleton<ICorpIdDBService>(
+                new DelegationStation.Interfaces.Fakes.StubICorpIdDBService
+                {
+                    GetCorpIDCounterAsync = () => Task.FromResult<CorpIDCounter?>(new CorpIDCounter(80))
+                });
+        }
+
+        [DataTestMethod]
+        [DataRow(80, "text-warning")]
+        [DataRow(81, "text-success")]
+        public void UtilizationShouldUseDatabaseWarningThreshold(int threshold, string expectedStyle)
+        {
+            using (ShimsContext.Create())
+            {
+                ConfigureStatusPage();
+                ConfigureSettings(Guid.NewGuid(), 100, threshold);
+
+                var cut = Render<SystemStatus>();
+
+                Assert.IsTrue(cut.Find(".fs-4").ClassList.Contains(expectedStyle));
+            }
+        }
+
+        [TestMethod]
+        public void CorporateIdentifierStatusShouldShowErrorWhenSettingsMissing()
+        {
+            using (ShimsContext.Create())
+            {
+                ConfigureStatusPage();
+                ConfigureSettings(Guid.NewGuid());
+                Services.AddSingleton<ISystemSettingsDBService>(
+                    new DelegationStation.Interfaces.Fakes.StubISystemSettingsDBService
+                    {
+                        GetSystemSettingsAsync = () => Task.FromResult<DelegationStationShared.Models.SystemSettings?>(null)
+                    });
+
+                var cut = Render<SystemStatus>();
+
+                Assert.IsTrue(cut.Markup.Contains("Failed to load Corporate Identifier status."));
+                Assert.IsFalse(cut.Markup.Contains("Total Allowed"));
+                Assert.AreEqual(0, cut.FindAll("#tag-search, form, table, nav").Count);
+                Assert.IsFalse(cut.Markup.Contains("Corporate Identifiers by Tag"));
+            }
+        }
+
+        [TestMethod]
+        public void CorporateIdentifierStatusShouldShowErrorWhenSettingsLoadFails()
+        {
+            using (ShimsContext.Create())
+            {
+                ConfigureStatusPage();
+                ConfigureSettings(Guid.NewGuid());
+                Services.AddSingleton<ISystemSettingsDBService>(
+                    new DelegationStation.Interfaces.Fakes.StubISystemSettingsDBService
+                    {
+                        GetSystemSettingsAsync = () => throw new InvalidOperationException("Invalid system settings.")
+                    });
+
+                var cut = Render<SystemStatus>();
+
+                Assert.IsTrue(cut.Markup.Contains("Failed to load Corporate Identifier status."));
+                Assert.IsFalse(cut.Markup.Contains("Total Allowed"));
+                Assert.AreEqual(0, cut.FindAll("#tag-search, form, table, nav").Count);
+                Assert.IsFalse(cut.Markup.Contains("Corporate Identifiers by Tag"));
+            }
         }
 
         [TestMethod]
@@ -62,7 +148,7 @@ namespace DelegationStation.Tests.Pages
                 Services.AddSingleton<IDeviceTagDBService>(fakeDeviceTagDBService);
                 Services.AddSingleton<IDeviceDBService>(fakeDeviceDBService);
                 Services.AddSingleton<ICorpIdDBService>(fakeCorpIdDBService);
-                Services.AddSingleton<IConfiguration>(CreateConfiguration(defaultId, 10000));
+                ConfigureSettings(defaultId, 10000);
 
                 // Act
                 var cut = Render<SystemStatus>();
@@ -100,7 +186,7 @@ namespace DelegationStation.Tests.Pages
                 Services.AddSingleton<IDeviceTagDBService>(fakeDeviceTagDBService);
                 Services.AddSingleton<IDeviceDBService>(fakeDeviceDBService);
                 Services.AddSingleton<ICorpIdDBService>(fakeCorpIdDBService);
-                Services.AddSingleton<IConfiguration>(CreateConfiguration(defaultId));
+                ConfigureSettings(defaultId);
 
                 // Act
                 var cut = Render<SystemStatus>();
@@ -136,7 +222,7 @@ namespace DelegationStation.Tests.Pages
                 Services.AddSingleton<IDeviceTagDBService>(fakeDeviceTagDBService);
                 Services.AddSingleton<IDeviceDBService>(fakeDeviceDBService);
                 Services.AddSingleton<ICorpIdDBService>(fakeCorpIdDBService);
-                Services.AddSingleton<IConfiguration>(CreateConfiguration(defaultId));
+                ConfigureSettings(defaultId);
 
                 // Act
                 var cut = Render<SystemStatus>();
@@ -172,7 +258,7 @@ namespace DelegationStation.Tests.Pages
                 Services.AddSingleton<IDeviceTagDBService>(fakeDeviceTagDBService);
                 Services.AddSingleton<IDeviceDBService>(fakeDeviceDBService);
                 Services.AddSingleton<ICorpIdDBService>(fakeCorpIdDBService);
-                Services.AddSingleton<IConfiguration>(CreateConfiguration(defaultId, 100));
+                ConfigureSettings(defaultId, 100);
 
                 // Act
                 var cut = Render<SystemStatus>();
@@ -219,7 +305,7 @@ namespace DelegationStation.Tests.Pages
                 Services.AddSingleton<IDeviceTagDBService>(fakeDeviceTagDBService);
                 Services.AddSingleton<IDeviceDBService>(fakeDeviceDBService);
                 Services.AddSingleton<ICorpIdDBService>(fakeCorpIdDBService);
-                Services.AddSingleton<IConfiguration>(CreateConfiguration(defaultId, 10000));
+                ConfigureSettings(defaultId, 10000);
 
                 // Act
                 var cut = Render<SystemStatus>();
@@ -256,7 +342,7 @@ namespace DelegationStation.Tests.Pages
                 Services.AddSingleton<IDeviceTagDBService>(fakeDeviceTagDBService);
                 Services.AddSingleton<IDeviceDBService>(fakeDeviceDBService);
                 Services.AddSingleton<ICorpIdDBService>(fakeCorpIdDBService);
-                Services.AddSingleton<IConfiguration>(CreateConfiguration(defaultId));
+                ConfigureSettings(defaultId);
 
                 // Act
                 var cut = Render<SystemStatus>();
@@ -294,7 +380,7 @@ namespace DelegationStation.Tests.Pages
                 Services.AddSingleton<IDeviceTagDBService>(fakeDeviceTagDBService);
                 Services.AddSingleton<IDeviceDBService>(fakeDeviceDBService);
                 Services.AddSingleton<ICorpIdDBService>(fakeCorpIdDBService);
-                Services.AddSingleton<IConfiguration>(CreateConfiguration(defaultId));
+                ConfigureSettings(defaultId);
 
                 // Act
                 var cut = Render<SystemStatus>();
@@ -329,7 +415,7 @@ namespace DelegationStation.Tests.Pages
                 Services.AddSingleton<IDeviceTagDBService>(fakeDeviceTagDBService);
                 Services.AddSingleton<IDeviceDBService>(fakeDeviceDBService);
                 Services.AddSingleton<ICorpIdDBService>(fakeCorpIdDBService);
-                Services.AddSingleton<IConfiguration>(CreateConfiguration(defaultId));
+                ConfigureSettings(defaultId);
 
                 // Act
                 var cut = Render<SystemStatus>();

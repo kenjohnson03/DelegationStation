@@ -26,51 +26,6 @@ namespace CorporateIdentifierSync
             _graphBetaService = graphBetaService;
         }
 
-        public void GetEnvironmentVariables()
-        {
-            string methodName = ExtensionHelper.GetMethodName() ?? "";
-            string className = this.GetType().Name;
-            string fullMethodName = className + "." + methodName;
-
-            //
-            // Get maximum allowed Corporate ID entries
-            //
-            _MaxCorpIDsAllowed = 10000;
-            string maxCorpIDsString = Environment.GetEnvironmentVariable("MAX_CORPIDS_ALLOWED");
-            if (!int.TryParse(maxCorpIDsString, out int max) || max <= 0)
-            {
-                _logger.DSLogError($"MAX_CORPIDS_ALLOWED is not set or invalid. Using default value: {_MaxCorpIDsAllowed}.", fullMethodName);
-            }
-            else
-            {
-                _MaxCorpIDsAllowed = max;
-                _logger.DSLogInformation($"Maximum allowed Corporate Identifiers for the tenant is set to: {_MaxCorpIDsAllowed}.", fullMethodName);
-            }
-
-            //
-            // Get warning threshold percentage
-            //
-            _WarningThresholdPercent = 90;
-            string thresholdString = Environment.GetEnvironmentVariable("CORPID_WARNING_THRESHOLD_PERCENT");
-            if (!int.TryParse(thresholdString, out int threshold))
-            {
-                _logger.DSLogError($"CORPID_WARNING_THRESHOLD_PERCENT is not set or invalid. Using default value: {_WarningThresholdPercent}.", fullMethodName);
-            }
-            else
-            {
-                // Clamp to 1-100 range
-                _WarningThresholdPercent = Math.Max(1, Math.Min(100, threshold));
-                if (threshold != _WarningThresholdPercent)
-                {
-                    _logger.DSLogWarning($"CORPID_WARNING_THRESHOLD_PERCENT value {threshold} was clamped to valid range. Using: {_WarningThresholdPercent}.", fullMethodName);
-                }
-                else
-                {
-                    _logger.DSLogInformation($"Corporate Identifier warning threshold set to: {_WarningThresholdPercent}%.", fullMethodName);
-                }
-            }
-        }
-
         [Function("CorpIDAudit")]
         public async Task Run([TimerTrigger("%CorpIDAuditTriggerTime%")] TimerInfo myTimer)
         {
@@ -80,13 +35,23 @@ namespace CorporateIdentifierSync
 
             try
             {
+                var systemSettings = await _dbService.GetSystemSettingsAsync();
+                _MaxCorpIDsAllowed = systemSettings.MaxCorpIdsAllowed;
+                _WarningThresholdPercent = systemSettings.CorpIdWarningThresholdPercent;
+            }
+            catch (Exception ex)
+            {
+                _logger.DSLogException("Failed to retrieve system settings. Exiting function.", ex, fullMethodName);
+                return;
+            }
+
+            try
+            {
                 _logger.DSLogInformation("C# Timer trigger function executed at: " + DateTime.Now, fullMethodName);
                 if (myTimer.ScheduleStatus is not null)
                 {
                     _logger.DSLogInformation("Next timer schedule at: " + myTimer.ScheduleStatus.Next, fullMethodName);
                 }
-
-                GetEnvironmentVariables();
 
                 //
                 // Retrieve all necessary counts
@@ -112,7 +77,7 @@ namespace CorporateIdentifierSync
                 //
                 // Comparison 1: Graph count vs. Maximum
                 //
-                int warningThreshold = (_MaxCorpIDsAllowed * _WarningThresholdPercent) / 100;
+                long warningThreshold = ((long)_MaxCorpIDsAllowed * _WarningThresholdPercent) / 100;
                 if (graphCount >= _MaxCorpIDsAllowed)
                 {
                     _logger.DSLogError($"Corporate Identifiers in Intune ({graphCount}) are at or above maximum of {_MaxCorpIDsAllowed}.", fullMethodName);

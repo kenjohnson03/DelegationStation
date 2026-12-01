@@ -1,0 +1,142 @@
+@page "/SystemSettings"
+@using Microsoft.AspNetCore.Components.Authorization
+
+@attribute [Authorize(Policy = "DelegationStationAdmin")]
+
+<h3>System Settings</h3>
+
+<AuthorizeView Policy="DelegationStationAdmin" Context="authContext">
+    <Authorized>
+        @if (settings is not null)
+        {
+            <div class="card mb-3">
+                <div class="card-header fw-bold">
+                    System Settings
+                </div>
+                <div class="card-body">
+                    <EditForm Model="@settingsForm" OnValidSubmit="Save">
+                        <fieldset disabled="@isSaving">
+                            <DataAnnotationsValidator />
+
+                            <div class="mb-3">
+                                <label class="form-label" for="MaxCorpIdsAllowed">Max Corporate Identifiers Allowed</label>
+                                <div id="MaxCorpIdsAllowedDescription" class="form-text fst-italic mt-0 mb-2">
+                                    Upper Limit of CorpIDs Delegation Station can enter.
+                                </div>
+                                <InputText id="MaxCorpIdsAllowed"
+                                           aria-describedby="MaxCorpIdsAllowedDescription"
+                                           inputmode="numeric"
+                                           class="form-control"
+                                           @bind-Value="settingsForm.MaxCorpIdsAllowed" />
+                                <ValidationMessage For="@(() => settingsForm.MaxCorpIdsAllowed)" class="text-danger" />
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label" for="CorpIdWarningThresholdPercent">Corporate Identifier Warning Threshold (%)</label>
+                                <div id="CorpIdWarningThresholdPercentDescription" class="form-text fst-italic mt-0 mb-2">
+                                    Percentage at which System Status page and CorpIDAudit function shows usage as a warning.
+                                </div>
+                                <InputText id="CorpIdWarningThresholdPercent"
+                                           aria-describedby="CorpIdWarningThresholdPercentDescription"
+                                           inputmode="numeric"
+                                           class="form-control"
+                                           @bind-Value="settingsForm.CorpIdWarningThresholdPercent" />
+                                <ValidationMessage For="@(() => settingsForm.CorpIdWarningThresholdPercent)" class="text-danger" />
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label" for="MaxCorpIdRetries">Max Corporate Identifier Retries</label>
+                                <div id="MaxCorpIdRetriesDescription" class="form-text fst-italic mt-0 mb-2">
+                                    Number of times to retry adding to CorpID before marking a device as Failed.
+                                </div>
+                                <InputText id="MaxCorpIdRetries"
+                                           aria-describedby="MaxCorpIdRetriesDescription"
+                                           inputmode="numeric"
+                                           class="form-control"
+                                           @bind-Value="settingsForm.MaxCorpIdRetries" />
+                                <ValidationMessage For="@(() => settingsForm.MaxCorpIdRetries)" class="text-danger" />
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label" for="AddNewDeviceBatchSize">Add New Device Batch Size</label>
+                                <div id="AddNewDeviceBatchSizeDescription" class="form-text fst-italic mt-0 mb-2">
+                                    Maximum new devices processed in each run.
+                                </div>
+                                <InputText id="AddNewDeviceBatchSize"
+                                           aria-describedby="AddNewDeviceBatchSizeDescription"
+                                           inputmode="numeric"
+                                           class="form-control"
+                                           @bind-Value="settingsForm.AddNewDeviceBatchSize" />
+                                <ValidationMessage For="@(() => settingsForm.AddNewDeviceBatchSize)" class="text-danger" />
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label" for="ReconcileSyncBatchSize">Reconcile Sync Batch Size</label>
+                                <div id="ReconcileSyncBatchSizeDescription" class="form-text fst-italic mt-0 mb-2">
+                                    Maximum devices processed in each run when tag sync setting has changed.
+                                </div>
+                                <InputText id="ReconcileSyncBatchSize"
+                                           aria-describedby="ReconcileSyncBatchSizeDescription"
+                                           inputmode="numeric"
+                                           class="form-control"
+                                           @bind-Value="settingsForm.ReconcileSyncBatchSize" />
+                                <ValidationMessage For="@(() => settingsForm.ReconcileSyncBatchSize)" class="text-danger" />
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label" for="ConfirmSyncIntervalHours">Confirm Sync Interval (hours)</label>
+                                <div id="ConfirmSyncIntervalHoursDescription" class="form-text fst-italic mt-0 mb-2">
+                                    Minimum time lapsed before confirming that a device is still synced to Corporate Identifiers.
+                                </div>
+                                <InputText id="ConfirmSyncIntervalHours"
+                                           aria-describedby="ConfirmSyncIntervalHoursDescription"
+                                           inputmode="numeric"
+                                           class="form-control"
+                                           @bind-Value="settingsForm.ConfirmSyncIntervalHours" />
+                                <ValidationMessage For="@(() => settingsForm.ConfirmSyncIntervalHours)" class="text-danger" />
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label" for="ExpireProcessedAfterDays">Expire Processed After (days)</label>
+                                <div id="ExpireProcessedAfterDaysDescription" class="form-text fst-italic mt-0 mb-2">
+                                    Retention period for processed devices. Not currently enforced.
+                                </div>
+                                <InputText id="ExpireProcessedAfterDays"
+                                           aria-describedby="ExpireProcessedAfterDaysDescription"
+                                           inputmode="numeric"
+                                           class="form-control"
+                                           @bind-Value="settingsForm.ExpireProcessedAfterDays" />
+                                <ValidationMessage For="@(() => settingsForm.ExpireProcessedAfterDays)" class="text-danger" />
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label" for="ExpireUnprocessedAfterDays">Expire Unprocessed After (days)</label>
+                                <div id="ExpireUnprocessedAfterDaysDescription" class="form-text fst-italic mt-0 mb-2">
+                                    Retention period for unprocessed devices. Not currently enforced.
+                                </div>
+                                <InputText id="ExpireUnprocessedAfterDays"
+                                           aria-describedby="ExpireUnprocessedAfterDaysDescription"
+                                           inputmode="numeric"
+                                           class="form-control"
+                                           @bind-Value="settingsForm.ExpireUnprocessedAfterDays" />
+                                <ValidationMessage For="@(() => settingsForm.ExpireUnprocessedAfterDays)" class="text-danger" />
+                            </div>
+
+                            <div class="mt-4">
+                                <button class="btn btn-secondary me-2" type="button" @onclick="Cancel">Cancel</button>
+                                <button class="btn btn-success" type="submit">@(isSaving ? "Saving..." : "Save")</button>
+                            </div>
+                        </fieldset>
+                    </EditForm>
+                </div>
+            </div>
+        }
+    </Authorized>
+    <NotAuthorized>
+        <div class="alert alert-danger" role="alert">
+            You are not authorized to view this page.
+        </div>
+    </NotAuthorized>
+</AuthorizeView>
+
+<DisplayMessage Message=@userMessage />
