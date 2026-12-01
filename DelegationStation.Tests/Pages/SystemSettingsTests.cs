@@ -9,6 +9,9 @@ using Microsoft.Azure.Cosmos;
 using Microsoft.Azure.Cosmos.Fakes;
 using Microsoft.Extensions.Logging.Abstractions;
 using DelegationStation.Services;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Forms;
+using DelegationStation.Shared;
 
 namespace DelegationStation.Tests.Pages
 {
@@ -264,6 +267,153 @@ namespace DelegationStation.Tests.Pages
             }
         }
 
+        [DataTestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void SettingsRouteShouldOnlyInitializeForAdmins(bool isAdmin)
+        {
+            var authContext = this.AddAuthorization();
+            authContext.SetAuthorized("TEST USER");
+            if (isAdmin)
+            {
+                authContext.SetPolicies("DelegationStationAdmin");
+            }
+
+            int readCalls = 0;
+            Services.AddSingleton<ISystemSettingsDBService>(
+                new DelegationStation.Interfaces.Fakes.StubISystemSettingsDBService
+                {
+                    GetSystemSettingsAsync = () =>
+                    {
+                        readCalls++;
+                        return Task.FromResult<SettingsModel?>(CreateSettings());
+                    }
+                });
+
+            ComponentFactories.AddStub<MaintenanceBanner>();
+            ComponentFactories.AddStub<NavMenu>();
+            ComponentFactories.AddStub<LoginDisplay>();
+            Services.GetRequiredService<NavigationManager>().NavigateTo("/SystemSettings");
+            var cut = Render<DelegationStation.App>();
+
+            cut.WaitForAssertion(() =>
+            {
+                Assert.AreEqual(isAdmin ? 1 : 0, readCalls);
+                Assert.AreEqual(isAdmin ? 1 : 0, cut.FindAll("form").Count);
+                if (!isAdmin)
+                {
+                    Assert.AreEqual("You are not authorized to view this page.",
+                        cut.Find(".alert-danger[role='alert']").TextContent.Trim());
+                }
+            });
+        }
+
+        [TestMethod]
+        public async Task SaveShouldRejectUserWithoutAdminAuthorization()
+        {
+            var authContext = this.AddAuthorization();
+            authContext.SetAuthorized("TEST USER");
+            authContext.SetPolicies("DelegationStationAdmin");
+            var logger = new RecordingLogger();
+            bool saveCalled = false;
+            Services.AddSingleton<ILogger<SettingsPage>>(logger);
+            Services.AddSingleton<ISystemSettingsDBService>(
+                new DelegationStation.Interfaces.Fakes.StubISystemSettingsDBService
+                {
+                    GetSystemSettingsAsync = () => Task.FromResult<SettingsModel?>(CreateSettings()),
+                    AddOrUpdateSystemSettingsAsyncSystemSettings = settings =>
+                    {
+                        saveCalled = true;
+                        return Task.FromResult(settings);
+                    }
+                });
+            var cut = Render<SettingsPage>();
+            cut.Find("#MaxCorpIdRetries").Change("9");
+            var form = cut.FindComponent<EditForm>().Instance;
+            var submit = form.OnValidSubmit;
+            var editContext = form.EditContext;
+
+            authContext.SetPolicies();
+            await cut.InvokeAsync(() => submit.InvokeAsync(editContext));
+
+            Assert.IsFalse(saveCalled);
+            Assert.IsTrue(cut.Markup.Contains("Not authorized to save system settings."));
+            Assert.IsTrue(logger.Logs.Any(log => log.Level == LogLevel.Error &&
+                log.Message.Contains("Not authorized to save system settings.")));
+            Assert.IsFalse(logger.Logs.Any(log => log.Message.StartsWith("System settings changed:")));
+            Assert.IsFalse(cut.Markup.Contains("System settings saved."));
+        }
+
+        [DataTestMethod]
+        [DataRow(System.Net.HttpStatusCode.OK)]
+        [DataRow(System.Net.HttpStatusCode.ServiceUnavailable)]
+        [DataRow(System.Net.HttpStatusCode.PreconditionFailed)]
+        public async Task PendingSaveShouldDisableFormAndRejectDuplicateSubmissions(
+            System.Net.HttpStatusCode saveStatus)
+        {
+            SetupAdminAuthorization(Guid.NewGuid());
+            var pendingSave = new TaskCompletionSource<SettingsModel>(TaskCreationOptions.RunContinuationsAsynchronously);
+            SettingsModel? submittedSettings = null;
+            int saveCalls = 0;
+            Services.AddSingleton<ISystemSettingsDBService>(
+                new DelegationStation.Interfaces.Fakes.StubISystemSettingsDBService
+                {
+                    GetSystemSettingsAsync = () => Task.FromResult<SettingsModel?>(CreateSettings()),
+                    AddOrUpdateSystemSettingsAsyncSystemSettings = settings =>
+                    {
+                        saveCalls++;
+                        submittedSettings = settings;
+                        return pendingSave.Task;
+                    }
+                });
+            var cut = Render<SettingsPage>();
+            cut.Find("#MaxCorpIdRetries").Change("9");
+            var form = cut.FindComponent<EditForm>().Instance;
+            var submit = form.OnValidSubmit;
+            var editContext = form.EditContext;
+            Assert.IsFalse(cut.Find("fieldset").HasAttribute("disabled"));
+
+            var saveTask = cut.InvokeAsync(() => submit.InvokeAsync(editContext));
+
+            cut.WaitForAssertion(() =>
+            {
+                Assert.AreEqual(1, saveCalls);
+                Assert.IsTrue(cut.Find("fieldset").HasAttribute("disabled"));
+                Assert.AreEqual(cut.FindAll("input, button").Count,
+                    cut.FindAll("fieldset[disabled] input, fieldset[disabled] button").Count);
+                Assert.AreEqual("Saving...", cut.Find("button.btn-success").TextContent);
+            });
+
+            await cut.InvokeAsync(() => submit.InvokeAsync(editContext));
+            Assert.AreEqual(1, saveCalls, "A duplicate submission must not start another save.");
+            Assert.IsTrue(cut.Find("fieldset").HasAttribute("disabled"));
+
+            Assert.IsNotNull(submittedSettings);
+            if (saveStatus == System.Net.HttpStatusCode.OK)
+            {
+                pendingSave.SetResult(submittedSettings);
+            }
+            else
+            {
+                pendingSave.SetException(new CosmosException("Save failed.", saveStatus, 0, "test", 0));
+            }
+            await saveTask;
+
+            cut.WaitForAssertion(() =>
+            {
+                Assert.IsFalse(cut.Find("fieldset").HasAttribute("disabled"));
+                Assert.AreEqual("Save", cut.Find("button.btn-success").TextContent);
+                Assert.AreEqual("9", cut.Find("#MaxCorpIdRetries").GetAttribute("value"));
+                string message = saveStatus switch
+                {
+                    System.Net.HttpStatusCode.OK => "System settings saved.",
+                    System.Net.HttpStatusCode.PreconditionFailed => "System settings were changed by another administrator.",
+                    _ => "Error saving system settings."
+                };
+                Assert.IsTrue(cut.Markup.Contains(message));
+            });
+        }
+
         [TestMethod]
         public void SaveShouldPersistSettings()
         {
@@ -491,6 +641,33 @@ namespace DelegationStation.Tests.Pages
         }
 
         [DataTestMethod]
+        [DataRow(0)]
+        [DataRow(8760)]
+        public void ConfirmSyncIntervalBoundariesShouldSave(int intervalHours)
+        {
+            SetupAdminAuthorization(Guid.NewGuid());
+            SettingsModel? savedSettings = null;
+            Services.AddSingleton<ISystemSettingsDBService>(
+                new DelegationStation.Interfaces.Fakes.StubISystemSettingsDBService
+                {
+                    GetSystemSettingsAsync = () => Task.FromResult<SettingsModel?>(CreateSettings()),
+                    AddOrUpdateSystemSettingsAsyncSystemSettings = settings =>
+                    {
+                        savedSettings = settings;
+                        return Task.FromResult(settings);
+                    }
+                });
+            var cut = Render<SettingsPage>();
+
+            cut.Find("#ConfirmSyncIntervalHours").Change(intervalHours.ToString());
+            cut.Find("button.btn-success").Click();
+
+            Assert.IsNotNull(savedSettings);
+            Assert.AreEqual(intervalHours, savedSettings.ConfirmSyncIntervalHours);
+            Assert.IsTrue(cut.Markup.Contains("System settings saved."));
+        }
+
+        [DataTestMethod]
         [DataRow("#MaxCorpIdsAllowed", "abc", "Enter a positive whole number.")]
         [DataRow("#CorpIdWarningThresholdPercent", "101", "Enter a whole number between 1 and 100.")]
         [DataRow("#CorpIdWarningThresholdPercent", "99999999999999999999", "Enter a whole number between 1 and 100.")]
@@ -502,6 +679,7 @@ namespace DelegationStation.Tests.Pages
         [DataRow("#ConfirmSyncIntervalHours", "-1", "Enter a non-negative whole number.")]
         [DataRow("#ConfirmSyncIntervalHours", "1.5", "Enter a non-negative whole number.")]
         [DataRow("#ConfirmSyncIntervalHours", "", "Enter a non-negative whole number.")]
+        [DataRow("#ConfirmSyncIntervalHours", "8761", "Enter a non-negative whole number no greater than 8760.")]
         public void InvalidInputShouldShowValidationErrorAndNotSave(string field, string value, string error)
         {
             using (ShimsContext.Create())
@@ -549,7 +727,8 @@ namespace DelegationStation.Tests.Pages
         {
             string value = ((long)int.MaxValue + 1).ToString();
             string numberType = field == "#ConfirmSyncIntervalHours" ? "non-negative" : "positive";
-            string error = $"Enter a {numberType} whole number no greater than {int.MaxValue}.";
+            int maximum = field == "#ConfirmSyncIntervalHours" ? 365 * 24 : int.MaxValue;
+            string error = $"Enter a {numberType} whole number no greater than {maximum}.";
 
             InvalidInputShouldShowValidationErrorAndNotSave(field, value, error);
         }

@@ -85,7 +85,7 @@ Once created, these values can be updated through the administrator-only **Syste
 | `MaxCorpIdRetries` | 10 | Retry limit before repeated Corporate Identifier sync failures mark a device as Failed. | CorpIDSync function (AddNewDevices) |
 | `AddNewDeviceBatchSize` | 5000 | Batch size used by AddNewDevices to process new devices in a run.  The same batch size is used for syncing devices and non-syncing devices. | CorpIDSync function (AddNewDevices) |
 | `ReconcileSyncBatchSize` | 1000 | Batch size used by ReconcileSyncState to process devices in tags where the sync setting has recently been enabled/disabled..  The same batch size is used for syncing devices and un-syncing devices.  (So up to 2000 devices total) | CorpIDSync function (ReconcileSyncState) |
-| `ConfirmSyncIntervalHours` | 24 | ConfirmSync will only check sync status of devices that have not been check in at least this many hours.  When set to 0, checks all devices. | CorpIDSync function (ConfirmSync) |
+| `ConfirmSyncIntervalHours` | 24 | ConfirmSync will only check sync status of devices that have not been check in at least this many hours.  When set to 0, checks all devices.  The System Settings page accepts 0-8760 hours (up to 365 days). | CorpIDSync function (ConfirmSync) |
 | `ExpireProcessedAfterDays` | 180 | Processed-device expiration period in days; expiration is not yet implemented. | None yet |
 | `ExpireUnprocessedAfterDays` | 180 | Unprocessed-device expiration period in days; expiration is not yet implemented. | None yet |
 

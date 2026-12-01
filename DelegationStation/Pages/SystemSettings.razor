@@ -1,7 +1,7 @@
 @page "/SystemSettings"
 @using Microsoft.AspNetCore.Components.Authorization
 
-@attribute [Authorize]
+@attribute [Authorize(Policy = "DelegationStationAdmin")]
 
 <h3>System Settings</h3>
 
@@ -15,84 +15,86 @@
                 </div>
                 <div class="card-body">
                     <EditForm Model="@settingsForm" OnValidSubmit="Save">
-                        <DataAnnotationsValidator />
+                        <fieldset disabled="@isSaving">
+                            <DataAnnotationsValidator />
 
-                        <div class="mb-3">
-                            <label class="form-label" for="MaxCorpIdsAllowed">Max Corporate Identifiers Allowed</label>
-                            <InputText id="MaxCorpIdsAllowed"
-                                       inputmode="numeric"
-                                       class="form-control"
-                                       @bind-Value="settingsForm.MaxCorpIdsAllowed" />
-                            <ValidationMessage For="@(() => settingsForm.MaxCorpIdsAllowed)" class="text-danger" />
-                        </div>
+                            <div class="mb-3">
+                                <label class="form-label" for="MaxCorpIdsAllowed">Max Corporate Identifiers Allowed</label>
+                                <InputText id="MaxCorpIdsAllowed"
+                                           inputmode="numeric"
+                                           class="form-control"
+                                           @bind-Value="settingsForm.MaxCorpIdsAllowed" />
+                                <ValidationMessage For="@(() => settingsForm.MaxCorpIdsAllowed)" class="text-danger" />
+                            </div>
 
-                        <div class="mb-3">
-                            <label class="form-label" for="CorpIdWarningThresholdPercent">Corporate Identifier Warning Threshold (%)</label>
-                            <InputText id="CorpIdWarningThresholdPercent"
-                                       inputmode="numeric"
-                                       class="form-control"
-                                       @bind-Value="settingsForm.CorpIdWarningThresholdPercent" />
-                            <ValidationMessage For="@(() => settingsForm.CorpIdWarningThresholdPercent)" class="text-danger" />
-                        </div>
+                            <div class="mb-3">
+                                <label class="form-label" for="CorpIdWarningThresholdPercent">Corporate Identifier Warning Threshold (%)</label>
+                                <InputText id="CorpIdWarningThresholdPercent"
+                                           inputmode="numeric"
+                                           class="form-control"
+                                           @bind-Value="settingsForm.CorpIdWarningThresholdPercent" />
+                                <ValidationMessage For="@(() => settingsForm.CorpIdWarningThresholdPercent)" class="text-danger" />
+                            </div>
 
-                        <div class="mb-3">
-                            <label class="form-label" for="MaxCorpIdRetries">Max Corporate Identifier Retries</label>
-                            <InputText id="MaxCorpIdRetries"
-                                       inputmode="numeric"
-                                       class="form-control"
-                                       @bind-Value="settingsForm.MaxCorpIdRetries" />
-                            <ValidationMessage For="@(() => settingsForm.MaxCorpIdRetries)" class="text-danger" />
-                        </div>
+                            <div class="mb-3">
+                                <label class="form-label" for="MaxCorpIdRetries">Max Corporate Identifier Retries</label>
+                                <InputText id="MaxCorpIdRetries"
+                                           inputmode="numeric"
+                                           class="form-control"
+                                           @bind-Value="settingsForm.MaxCorpIdRetries" />
+                                <ValidationMessage For="@(() => settingsForm.MaxCorpIdRetries)" class="text-danger" />
+                            </div>
 
-                        <div class="mb-3">
-                            <label class="form-label" for="AddNewDeviceBatchSize">Add New Device Batch Size</label>
-                            <InputText id="AddNewDeviceBatchSize"
-                                       inputmode="numeric"
-                                       class="form-control"
-                                       @bind-Value="settingsForm.AddNewDeviceBatchSize" />
-                            <ValidationMessage For="@(() => settingsForm.AddNewDeviceBatchSize)" class="text-danger" />
-                        </div>
+                            <div class="mb-3">
+                                <label class="form-label" for="AddNewDeviceBatchSize">Add New Device Batch Size</label>
+                                <InputText id="AddNewDeviceBatchSize"
+                                           inputmode="numeric"
+                                           class="form-control"
+                                           @bind-Value="settingsForm.AddNewDeviceBatchSize" />
+                                <ValidationMessage For="@(() => settingsForm.AddNewDeviceBatchSize)" class="text-danger" />
+                            </div>
 
-                        <div class="mb-3">
-                            <label class="form-label" for="ReconcileSyncBatchSize">Reconcile Sync Batch Size</label>
-                            <InputText id="ReconcileSyncBatchSize"
-                                       inputmode="numeric"
-                                       class="form-control"
-                                       @bind-Value="settingsForm.ReconcileSyncBatchSize" />
-                            <ValidationMessage For="@(() => settingsForm.ReconcileSyncBatchSize)" class="text-danger" />
-                        </div>
+                            <div class="mb-3">
+                                <label class="form-label" for="ReconcileSyncBatchSize">Reconcile Sync Batch Size</label>
+                                <InputText id="ReconcileSyncBatchSize"
+                                           inputmode="numeric"
+                                           class="form-control"
+                                           @bind-Value="settingsForm.ReconcileSyncBatchSize" />
+                                <ValidationMessage For="@(() => settingsForm.ReconcileSyncBatchSize)" class="text-danger" />
+                            </div>
 
-                        <div class="mb-3">
-                            <label class="form-label" for="ConfirmSyncIntervalHours">Confirm Sync Interval (hours)</label>
-                            <InputText id="ConfirmSyncIntervalHours"
-                                       inputmode="numeric"
-                                       class="form-control"
-                                       @bind-Value="settingsForm.ConfirmSyncIntervalHours" />
-                            <ValidationMessage For="@(() => settingsForm.ConfirmSyncIntervalHours)" class="text-danger" />
-                        </div>
+                            <div class="mb-3">
+                                <label class="form-label" for="ConfirmSyncIntervalHours">Confirm Sync Interval (hours)</label>
+                                <InputText id="ConfirmSyncIntervalHours"
+                                           inputmode="numeric"
+                                           class="form-control"
+                                           @bind-Value="settingsForm.ConfirmSyncIntervalHours" />
+                                <ValidationMessage For="@(() => settingsForm.ConfirmSyncIntervalHours)" class="text-danger" />
+                            </div>
 
-                        <div class="mb-3">
-                            <label class="form-label" for="ExpireProcessedAfterDays">Expire Processed After (days)</label>
-                            <InputText id="ExpireProcessedAfterDays"
-                                       inputmode="numeric"
-                                       class="form-control"
-                                       @bind-Value="settingsForm.ExpireProcessedAfterDays" />
-                            <ValidationMessage For="@(() => settingsForm.ExpireProcessedAfterDays)" class="text-danger" />
-                        </div>
+                            <div class="mb-3">
+                                <label class="form-label" for="ExpireProcessedAfterDays">Expire Processed After (days)</label>
+                                <InputText id="ExpireProcessedAfterDays"
+                                           inputmode="numeric"
+                                           class="form-control"
+                                           @bind-Value="settingsForm.ExpireProcessedAfterDays" />
+                                <ValidationMessage For="@(() => settingsForm.ExpireProcessedAfterDays)" class="text-danger" />
+                            </div>
 
-                        <div class="mb-3">
-                            <label class="form-label" for="ExpireUnprocessedAfterDays">Expire Unprocessed After (days)</label>
-                            <InputText id="ExpireUnprocessedAfterDays"
-                                       inputmode="numeric"
-                                       class="form-control"
-                                       @bind-Value="settingsForm.ExpireUnprocessedAfterDays" />
-                            <ValidationMessage For="@(() => settingsForm.ExpireUnprocessedAfterDays)" class="text-danger" />
-                        </div>
+                            <div class="mb-3">
+                                <label class="form-label" for="ExpireUnprocessedAfterDays">Expire Unprocessed After (days)</label>
+                                <InputText id="ExpireUnprocessedAfterDays"
+                                           inputmode="numeric"
+                                           class="form-control"
+                                           @bind-Value="settingsForm.ExpireUnprocessedAfterDays" />
+                                <ValidationMessage For="@(() => settingsForm.ExpireUnprocessedAfterDays)" class="text-danger" />
+                            </div>
 
-                        <div class="mt-4">
-                            <button class="btn btn-secondary me-2" type="button" @onclick="Cancel">Cancel</button>
-                            <button class="btn btn-success" type="submit">Save</button>
-                        </div>
+                            <div class="mt-4">
+                                <button class="btn btn-secondary me-2" type="button" @onclick="Cancel">Cancel</button>
+                                <button class="btn btn-success" type="submit">@(isSaving ? "Saving..." : "Save")</button>
+                            </div>
+                        </fieldset>
                     </EditForm>
                 </div>
             </div>

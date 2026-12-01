@@ -26,9 +26,13 @@ namespace DelegationStation.Pages
         [Inject]
         private ILogger<SystemSettings> logger { get; set; } = default!;
 
+        [Inject]
+        private IAuthorizationService authorizationService { get; set; } = default!;
+
         private DelegationStationShared.Models.SystemSettings? settings;
         private SystemSettingsModel settingsForm = new SystemSettingsModel();
         private string userMessage = string.Empty;
+        private bool isSaving;
         private const string MissingSettingsError = "Error: System settings have not been created. Initialize the system settings in Cosmos DB.";
 
         protected override async Task OnInitializedAsync()
@@ -65,16 +69,29 @@ namespace DelegationStation.Pages
 
         private async Task Save()
         {
-            Guid c = Guid.NewGuid();
-            if (settings is null)
+            if (isSaving)
             {
-                logger.LogError($"Correlation Id: {c}\nCannot save system settings because no existing settings were loaded.\nUser: {userName} {userId}");
-                userMessage = MissingSettingsError;
                 return;
             }
 
+            isSaving = true;
+            Guid c = Guid.NewGuid();
             try
             {
+                if (!(await authorizationService.AuthorizeAsync(user, "DelegationStationAdmin")).Succeeded)
+                {
+                    userMessage = $"Error: Not authorized to save system settings.\nCorrelation Id: {c}";
+                    logger.LogError($"{userMessage}\nUser: {userName} {userId}");
+                    return;
+                }
+
+                if (settings is null)
+                {
+                    logger.LogError($"Correlation Id: {c}\nCannot save system settings because no existing settings were loaded.\nUser: {userName} {userId}");
+                    userMessage = MissingSettingsError;
+                    return;
+                }
+
                 var updatedSettings = new DelegationStationShared.Models.SystemSettings
                 {
                     Id = settings.Id,
@@ -108,6 +125,10 @@ namespace DelegationStation.Pages
                 logger.LogError(ex, $"{message}\nUser: {userName} {userId}");
                 userMessage = message;
             }
+            finally
+            {
+                isSaving = false;
+            }
         }
 
         private static List<string> GetSettingChanges(
@@ -133,7 +154,7 @@ namespace DelegationStation.Pages
 
         private void Cancel()
         {
-            if (settings is not null)
+            if (!isSaving && settings is not null)
             {
                 settingsForm = SystemSettingsModel.FromSettings(settings);
                 userMessage = string.Empty;
@@ -142,6 +163,7 @@ namespace DelegationStation.Pages
 
         private const string PositiveIntegerPattern = "^[1-9][0-9]*$";
         private const string PositiveIntegerError = "Enter a positive whole number.";
+        private const int MaxConfirmSyncIntervalHours = 365 * 24;
 
         private class SystemSettingsModel
         {
@@ -172,7 +194,7 @@ namespace DelegationStation.Pages
 
             [Required(ErrorMessage = "Enter a non-negative whole number.")]
             [RegularExpression("^(0|[1-9][0-9]*)$", ErrorMessage = "Enter a non-negative whole number.")]
-            [Range(0d, int.MaxValue, ErrorMessage = "Enter a non-negative whole number no greater than {2}.")]
+            [Range(0d, MaxConfirmSyncIntervalHours, ErrorMessage = "Enter a non-negative whole number no greater than {2}.")]
             public string ConfirmSyncIntervalHours { get; set; } = string.Empty;
 
             [Required(ErrorMessage = PositiveIntegerError)]
