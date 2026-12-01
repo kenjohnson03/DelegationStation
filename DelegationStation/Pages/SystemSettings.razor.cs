@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using System.ComponentModel.DataAnnotations;
+using Microsoft.Azure.Cosmos;
+using System.Net;
 
 namespace DelegationStation.Pages
 {
@@ -93,6 +95,13 @@ namespace DelegationStation.Pages
                 }
                 userMessage = "System settings saved.";
             }
+            catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.PreconditionFailed)
+            {
+                userMessage = "Error: System settings were changed by another administrator. Reload the page to review the latest settings before saving again.";
+                logger.LogWarning(ex,
+                    "System settings save rejected because the document changed.\nUser: {UserName} {UserId}\nCorrelation Id: {CorrelationId}",
+                    userName, userId, c);
+            }
             catch (Exception ex)
             {
                 string message = $"Correlation Id: {c.ToString()}\nError saving system settings.";
@@ -138,7 +147,7 @@ namespace DelegationStation.Pages
         {
             [Required(ErrorMessage = PositiveIntegerError)]
             [RegularExpression(PositiveIntegerPattern, ErrorMessage = PositiveIntegerError)]
-            [Range(1d, int.MaxValue, ErrorMessage = "Enter a positive whole number no greater than 2147483647.")]
+            [Range(1d, int.MaxValue, ErrorMessage = "Enter a positive whole number no greater than {2}.")]
             public string MaxCorpIdsAllowed { get; set; } = string.Empty;
 
             [Required(ErrorMessage = PositiveIntegerError)]
@@ -148,30 +157,32 @@ namespace DelegationStation.Pages
 
             [Required(ErrorMessage = PositiveIntegerError)]
             [RegularExpression(PositiveIntegerPattern, ErrorMessage = PositiveIntegerError)]
-            [Range(1d, int.MaxValue, ErrorMessage = "Enter a positive whole number no greater than 2147483647.")]
+            [Range(1d, int.MaxValue, ErrorMessage = "Enter a positive whole number no greater than {2}.")]
             public string MaxCorpIdRetries { get; set; } = string.Empty;
 
             [Required(ErrorMessage = PositiveIntegerError)]
             [RegularExpression(PositiveIntegerPattern, ErrorMessage = PositiveIntegerError)]
-            [Range(1d, int.MaxValue, ErrorMessage = "Enter a positive whole number no greater than 2147483647.")]
+            [Range(1d, int.MaxValue, ErrorMessage = "Enter a positive whole number no greater than {2}.")]
             public string AddNewDeviceBatchSize { get; set; } = string.Empty;
 
             [Required(ErrorMessage = PositiveIntegerError)]
             [RegularExpression(PositiveIntegerPattern, ErrorMessage = PositiveIntegerError)]
-            [Range(1d, int.MaxValue, ErrorMessage = "Enter a positive whole number no greater than 2147483647.")]
+            [Range(1d, int.MaxValue, ErrorMessage = "Enter a positive whole number no greater than {2}.")]
             public string ReconcileSyncBatchSize { get; set; } = string.Empty;
 
             [Required(ErrorMessage = "Enter a non-negative whole number.")]
             [RegularExpression("^(0|[1-9][0-9]*)$", ErrorMessage = "Enter a non-negative whole number.")]
-            [Range(0d, int.MaxValue, ErrorMessage = "Enter a non-negative whole number no greater than 2147483647.")]
+            [Range(0d, int.MaxValue, ErrorMessage = "Enter a non-negative whole number no greater than {2}.")]
             public string ConfirmSyncIntervalHours { get; set; } = string.Empty;
 
             [Required(ErrorMessage = PositiveIntegerError)]
             [RegularExpression(PositiveIntegerPattern, ErrorMessage = PositiveIntegerError)]
+            [Range(1d, int.MaxValue, ErrorMessage = "Enter a positive whole number no greater than {2}.")]
             public string ExpireProcessedAfterDays { get; set; } = string.Empty;
 
             [Required(ErrorMessage = PositiveIntegerError)]
             [RegularExpression(PositiveIntegerPattern, ErrorMessage = PositiveIntegerError)]
+            [Range(1d, int.MaxValue, ErrorMessage = "Enter a positive whole number no greater than {2}.")]
             public string ExpireUnprocessedAfterDays { get; set; } = string.Empty;
 
             public static SystemSettingsModel FromSettings(DelegationStationShared.Models.SystemSettings settings)

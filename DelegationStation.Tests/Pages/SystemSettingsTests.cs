@@ -25,15 +25,26 @@ namespace DelegationStation.Tests.Pages
                 => Logs.Add((logLevel, formatter(state, exception)));
         }
 
-        private sealed class UnavailableCosmosClient : CosmosClient
+        private sealed class UnavailableCosmosClient(System.Net.HttpStatusCode statusCode) : CosmosClient
         {
-            public TaskCompletionSource<DatabaseResponse> Initialization { get; } = new();
+            public int ProvisioningCalls { get; private set; }
             protected override void Dispose(bool disposing) { }
-            public override Container GetContainer(string databaseId, string containerId) => new StubContainer();
+            public override Container GetContainer(string databaseId, string containerId) => new UnavailableContainer(statusCode);
             public override Task<DatabaseResponse> CreateDatabaseIfNotExistsAsync(
                 string id, int? throughput = null, RequestOptions requestOptions = null,
                 CancellationToken cancellationToken = default)
-                => Initialization.Task;
+            {
+                ProvisioningCalls++;
+                return Task.FromException<DatabaseResponse>(new InvalidOperationException("Provisioning must not run."));
+            }
+        }
+
+        private sealed class UnavailableContainer(System.Net.HttpStatusCode statusCode) : StubContainer
+        {
+            public override Task<ItemResponse<T>> ReadItemAsync<T>(string id, PartitionKey partitionKey,
+                ItemRequestOptions requestOptions = null, CancellationToken cancellationToken = default)
+                => Task.FromException<ItemResponse<T>>(new CosmosException(
+                    "Database or container unavailable.", statusCode, 0, "test", 0));
         }
 
         private static IConfiguration CreateConfiguration(Guid defaultId)
@@ -171,29 +182,29 @@ namespace DelegationStation.Tests.Pages
             }
         }
 
-        [TestMethod]
-        public void CosmosInitializationFailureShouldShowLoadErrorAndHideForm()
+        [DataTestMethod]
+        [DataRow(System.Net.HttpStatusCode.NotFound, "System settings have not been created.")]
+        [DataRow(System.Net.HttpStatusCode.ServiceUnavailable, "Error retrieving system settings.")]
+        public void MissingOrUnavailableCosmosResourcesShouldShowErrorWithoutProvisioning(
+            System.Net.HttpStatusCode statusCode, string expectedMessage)
         {
             using (ShimsContext.Create())
             {
                 var userId = Guid.NewGuid();
                 SetupAdminAuthorization(userId);
-                using var client = new UnavailableCosmosClient();
+                using var client = new UnavailableCosmosClient(statusCode);
                 var service = new SystemSettingsDBService(client, "test-db", "test-container",
                     NullLogger<SystemSettingsDBService>.Instance);
                 Services.AddSingleton<ISystemSettingsDBService>(service);
                 Services.AddSingleton<IConfiguration>(CreateConfiguration(userId));
                 var cut = Render<SettingsPage>();
-                Assert.AreEqual(0, cut.FindAll("form").Count);
-
-                client.Initialization.SetException(new CosmosException(
-                    "Database unavailable.", System.Net.HttpStatusCode.ServiceUnavailable, 0, "test", 0));
 
                 cut.WaitForAssertion(() =>
                 {
                     Assert.IsTrue(cut.Find(".alert-danger[role='alert']").TextContent
-                        .Contains("Error retrieving system settings."));
+                        .Contains(expectedMessage));
                     Assert.AreEqual(0, cut.FindAll("form, input, button").Count);
+                    Assert.AreEqual(0, client.ProvisioningCalls);
                 });
             }
         }
@@ -381,6 +392,78 @@ namespace DelegationStation.Tests.Pages
         }
 
         [TestMethod]
+        public void StaleSaveShouldShowReloadMessageAndKeepEditsWithoutLoggingSuccess()
+        {
+            using (ShimsContext.Create())
+            {
+                var userId = Guid.NewGuid();
+                SetupAdminAuthorization(userId);
+                var logger = new RecordingLogger();
+                var original = CreateSettings();
+                original.ETag = "loaded-version";
+                Services.AddSingleton<ILogger<SettingsPage>>(logger);
+                Services.AddSingleton<IConfiguration>(CreateConfiguration(userId));
+                Services.AddSingleton<ISystemSettingsDBService>(
+                    new DelegationStation.Interfaces.Fakes.StubISystemSettingsDBService
+                    {
+                        GetSystemSettingsAsync = () => Task.FromResult<SettingsModel?>(original),
+                        AddOrUpdateSystemSettingsAsyncSystemSettings = settings =>
+                        {
+                            Assert.AreEqual("loaded-version", settings.ETag);
+                            return Task.FromException<SettingsModel>(new CosmosException(
+                                "Stale settings", System.Net.HttpStatusCode.PreconditionFailed, 0, "test", 0));
+                        }
+                    });
+                var cut = Render<SettingsPage>();
+                cut.Find("#MaxCorpIdRetries").Change("9");
+
+                cut.Find("button.btn-success").Click();
+
+                Assert.IsTrue(cut.Find(".alert-danger[role='alert']").TextContent
+                    .Contains("changed by another administrator. Reload the page"));
+                Assert.AreEqual("9", cut.Find("#MaxCorpIdRetries").GetAttribute("value"));
+                Assert.AreEqual(7, original.MaxCorpIdRetries);
+                Assert.IsFalse(logger.Logs.Any(log => log.Message.StartsWith("System settings changed:")));
+                Assert.IsFalse(cut.Markup.Contains("System settings saved."));
+                Assert.IsTrue(logger.Logs.Any(log => log.Level == LogLevel.Warning &&
+                    log.Message.Contains(userId.ToString())));
+            }
+        }
+
+        [TestMethod]
+        public void SuccessfulSaveShouldUseReturnedETagForNextSave()
+        {
+            using (ShimsContext.Create())
+            {
+                var userId = Guid.NewGuid();
+                SetupAdminAuthorization(userId);
+                var original = CreateSettings();
+                original.ETag = "first-version";
+                var submittedETags = new List<string>();
+                Services.AddSingleton<IConfiguration>(CreateConfiguration(userId));
+                Services.AddSingleton<ISystemSettingsDBService>(
+                    new DelegationStation.Interfaces.Fakes.StubISystemSettingsDBService
+                    {
+                        GetSystemSettingsAsync = () => Task.FromResult<SettingsModel?>(original),
+                        AddOrUpdateSystemSettingsAsyncSystemSettings = settings =>
+                        {
+                            submittedETags.Add(settings.ETag);
+                            settings.ETag = "second-version";
+                            return Task.FromResult(settings);
+                        }
+                    });
+                var cut = Render<SettingsPage>();
+
+                cut.Find("#MaxCorpIdRetries").Change("9");
+                cut.Find("button.btn-success").Click();
+                cut.Find("#MaxCorpIdRetries").Change("10");
+                cut.Find("button.btn-success").Click();
+
+                CollectionAssert.AreEqual(new[] { "first-version", "second-version" }, submittedETags);
+            }
+        }
+
+        [TestMethod]
         public void CancelShouldNotLogChangesOrAlterSavedValues()
         {
             using (ShimsContext.Create())
@@ -409,21 +492,16 @@ namespace DelegationStation.Tests.Pages
 
         [DataTestMethod]
         [DataRow("#MaxCorpIdsAllowed", "abc", "Enter a positive whole number.")]
-        [DataRow("#MaxCorpIdsAllowed", "2147483648", "Enter a positive whole number no greater than 2147483647.")]
         [DataRow("#CorpIdWarningThresholdPercent", "101", "Enter a whole number between 1 and 100.")]
         [DataRow("#CorpIdWarningThresholdPercent", "99999999999999999999", "Enter a whole number between 1 and 100.")]
         [DataRow("#MaxCorpIdRetries", "0", "Enter a positive whole number.")]
         [DataRow("#MaxCorpIdRetries", "abc", "Enter a positive whole number.")]
-        [DataRow("#MaxCorpIdRetries", "2147483648", "Enter a positive whole number no greater than 2147483647.")]
         [DataRow("#AddNewDeviceBatchSize", "0", "Enter a positive whole number.")]
-        [DataRow("#AddNewDeviceBatchSize", "2147483648", "Enter a positive whole number no greater than 2147483647.")]
         [DataRow("#ReconcileSyncBatchSize", "-1", "Enter a positive whole number.")]
         [DataRow("#ReconcileSyncBatchSize", "abc", "Enter a positive whole number.")]
-        [DataRow("#ReconcileSyncBatchSize", "2147483648", "Enter a positive whole number no greater than 2147483647.")]
         [DataRow("#ConfirmSyncIntervalHours", "-1", "Enter a non-negative whole number.")]
         [DataRow("#ConfirmSyncIntervalHours", "1.5", "Enter a non-negative whole number.")]
         [DataRow("#ConfirmSyncIntervalHours", "", "Enter a non-negative whole number.")]
-        [DataRow("#ConfirmSyncIntervalHours", "2147483648", "Enter a non-negative whole number no greater than 2147483647.")]
         public void InvalidInputShouldShowValidationErrorAndNotSave(string field, string value, string error)
         {
             using (ShimsContext.Create())
@@ -457,6 +535,23 @@ namespace DelegationStation.Tests.Pages
                     $"A validation error should be shown for non-integer input.\nActual:\n{cut.Markup}");
                 Assert.IsFalse(saveCalled, "Save should not be called when a field is invalid.");
             }
+        }
+
+        [DataTestMethod]
+        [DataRow("#MaxCorpIdsAllowed")]
+        [DataRow("#MaxCorpIdRetries")]
+        [DataRow("#AddNewDeviceBatchSize")]
+        [DataRow("#ReconcileSyncBatchSize")]
+        [DataRow("#ConfirmSyncIntervalHours")]
+        [DataRow("#ExpireProcessedAfterDays")]
+        [DataRow("#ExpireUnprocessedAfterDays")]
+        public void InputExceedingIntMaxValueShouldShowValidationErrorAndNotSave(string field)
+        {
+            string value = ((long)int.MaxValue + 1).ToString();
+            string numberType = field == "#ConfirmSyncIntervalHours" ? "non-negative" : "positive";
+            string error = $"Enter a {numberType} whole number no greater than {int.MaxValue}.";
+
+            InvalidInputShouldShowValidationErrorAndNotSave(field, value, error);
         }
     }
 }

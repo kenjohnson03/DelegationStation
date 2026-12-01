@@ -10,7 +10,6 @@ namespace DelegationStation.Services
     {
         private readonly ILogger<SystemSettingsDBService> _logger;
         private readonly Container _container;
-        private readonly Task _initializationTask;
 
         public SystemSettingsDBService(IConfiguration configuration, ILogger<SystemSettingsDBService> logger)
         {
@@ -58,7 +57,6 @@ namespace DelegationStation.Services
                     connectionString: configuration.GetSection("COSMOS_CONNECTION_STRING").Value!
                 );
             }
-            _initializationTask = ConfigureCosmosDatabase(client, dbName, containerName);
             this._container = client.GetContainer(dbName, containerName);
         }
 
@@ -66,21 +64,19 @@ namespace DelegationStation.Services
             ILogger<SystemSettingsDBService> logger)
         {
             _logger = logger;
-            _initializationTask = ConfigureCosmosDatabase(client, databaseName, containerName);
             _container = client.GetContainer(databaseName, containerName);
         }
 
-        public async Task ConfigureCosmosDatabase(CosmosClient client, string databaseName, string containerName)
+        internal SystemSettingsDBService(Container container, ILogger<SystemSettingsDBService> logger)
         {
-            DatabaseResponse database = await client.CreateDatabaseIfNotExistsAsync(databaseName);
-            await database.Database.CreateContainerIfNotExistsAsync(containerName, "/PartitionKey");
+            _logger = logger;
+            _container = container;
         }
 
         public async Task<SystemSettings?> GetSystemSettingsAsync()
         {
             try
             {
-                await _initializationTask;
                 ItemResponse<SystemSettings> response = await this._container.ReadItemAsync<SystemSettings>(
                     "system-settings", new PartitionKey("SystemSettings"));
                 return response.Resource;
@@ -98,9 +94,15 @@ namespace DelegationStation.Services
                 throw new Exception("SystemSettingsDBService AddOrUpdateSystemSettingsAsync was sent null systemSettings");
             }
 
+            if (string.IsNullOrWhiteSpace(systemSettings.ETag))
+            {
+                throw new InvalidOperationException("Cannot save system settings without the ETag of the loaded document. Reload the page before saving.");
+            }
+
             systemSettings.ModifiedDT = DateTime.UtcNow;
-            await _initializationTask;
-            ItemResponse<SystemSettings> response = await this._container.UpsertItemAsync<SystemSettings>(systemSettings);
+            ItemResponse<SystemSettings> response = await this._container.ReplaceItemAsync(
+                systemSettings, systemSettings.Id, new PartitionKey(systemSettings.PartitionKey),
+                new ItemRequestOptions { IfMatchEtag = systemSettings.ETag });
             return response;
         }
     }
