@@ -36,6 +36,7 @@ public sealed class UpdateProcessingFieldsJob
             "SELECT TOP @batchSize * FROM c WHERE c.Type = 'Device' " +
             "AND (NOT IS_DEFINED(c.Status) OR IS_NULL(c.Status) OR c.Status != @deleting) " +
             "AND (NOT IS_DEFINED(c.ProcessingStatus) OR IS_NULL(c.ProcessingStatus) OR c.ProcessingStatus != @processed) " +
+            "AND (NOT IS_DEFINED(c.LastProcessingAttemptUTC) OR IS_NULL(c.LastProcessingAttemptUTC)) " +
             "AND (NOT IS_DEFINED(c.MigrationID) OR IS_NULL(c.MigrationID) OR c.MigrationID != @migrationId) " +
             "ORDER BY c.ModifiedUTC ASC")
             .WithParameter("@batchSize", _batchSize)
