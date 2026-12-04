@@ -13,42 +13,19 @@ FIX:  Keep the Web Application app registration: it is still used for interactiv
 ## Staging
 
 ### Managed Identity Setup
-- Verify that a **system-assigned managed identity** exists on the Web App, UpdateDevices Function App, and CorporateIdentifierSync Function App.
-- In the WebApp's App Registration, create a Federated Credential to use the managed identity:
-    - Click on **Certificates & secrets**
-    - Click on **Federated credentials**
-    - Click on **+ Add credential**
-    - Select scenario **Managed Identity**
-    - Click on **Select a managed identity**
-        - Choose the subscription
-        - Under **Managed identity**, select **App Service**
-        - Choose the identity of the correct DelegationStation web app
-        - Click **Select**
-    - Under **Credential details**, enter a name, for example `DEV-DSWebApp-MSI`
-    - Click **Add**
-### Grant Permissions to Managed Identities
+Managed Identities can be staged with permissions ahead of time.
 
-All the Application Permissions granted to the App Registrations will need to be granted to the Managed Identities.
+**Development Script** `scripts/configureGraphMSIAuth.sh` can be modified and run in Cloudshell to make changes with the correct permissions. 
 
-| Managed Identity | Graph Application Permissions |
-| --- | --- |
-| Update Devices function | AdministrativeUnit.ReadWrite.All<br>Device.ReadWrite.All<br>DeviceManagementManagedDevices.Read.All<br>DeviceManagementManagedDevices.PrivilegedOperations.All<br>[**Development Only**] GroupMember.ReadWrite.All |
-| CorpID Sync function | DeviceManagementManagedDevices.ReadWrite.All<br>DeviceManagementServiceConfig.ReadWrite.All |
-| DS Web Application | AdministrativeUnit.Read.All<br>DeviceManagementManagedDevices.Read.All<br>Group.Read.All |
-
-
-**[Development Only]**  Edit and run `scripts/configureGraphMSIAuth.sh` in CloudShell to apply the changes. *(Note:  The script currently assumes all resources are in the same resource groups and assigns `GroupMember.ReadWrite.All` to the UpdateDevices identity, which is a broader permission than we recommend for Production.)*  
-
-**TBD for official production instructions:** Confirm the production Microsoft Graph permission configuration involving the Administrative Unit (AU), including how it applies to the managed identities. Do not assume the development script's `GroupMember.ReadWrite.All` assignment is the production configuration.
 ### Verify Permissions
 To see the permissions within the Azure Portal:
 
 
 - Go to **Entra** -> **Enterprise Applications** 
-- Click on the Application type filter and choose Managed Identities
+- Click on the Application type filter and choose **Managed Identities**
 - For each resource:
-    - Click on the Managed Identity with the same name
-    - Under Security choose Permissions
+    - Click on the Managed Identity for that resource
+    - Under **Security** choose **Permissions**
     - Verify all the permissions for that application are listed.
 
 
@@ -127,7 +104,6 @@ Keep the existing app-registration Graph permissions and credentials until manag
 - Delete all of the settings we created to disable the functions
 
 ### UpdateDevices
-- From the function Overview screen, disable each of the functions.
 - In the App Settings for the function:
     - Remove **GRAPH_USE_APP_CREDENTIALS** (or set it to `false`)
     - Click on **Apply**
@@ -160,6 +136,7 @@ If needed, switch back to the previous method of authentication by setting the f
 - GRAPH_USE_APP_CREDENTIALS = true
 
 Keep the existing app-registration credentials and Graph permissions available until the transition has been validated. Do not change the runtime environment to Development for rollback.
+
 ## Cleanup
 
 ### [Downtime Required] CorpIDSync
