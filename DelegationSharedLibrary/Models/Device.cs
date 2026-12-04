@@ -57,6 +57,7 @@ namespace DelegationStationShared.Models
         public ProcessingStatus? ProcessingStatus { get; set; }
 
         public DateTime? LastSeenEnrollmentUTC { get; set; }
+        public string? MigrationID { get; set; }
         //public DateTime? MarkedInactiveUTC { get; set; }
         //public string InactiveReason { get; set; } = string.Empty;
 
