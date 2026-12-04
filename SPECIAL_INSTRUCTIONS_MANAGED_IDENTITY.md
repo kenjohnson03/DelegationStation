@@ -145,6 +145,7 @@ Keep the existing app-registration credentials and Graph permissions available u
     - AzureAd:ClientCertificates:CertificateDistinguishedName
     - AzureAd:ClientId
     - AzureAd:TenantId
+    - GRAPH_USE_APP_CREDENTIALS
 - Click on Certificates:
     - Delete certificate
 - You can validate they are gone with the following commands in the console:
@@ -157,6 +158,7 @@ Keep the existing app-registration credentials and Graph permissions available u
     - AzureAd:ClientCertificates:CertificateDistinguishedName
     - AzureAd:ClientId
     - AzureAd:TenantId
+    - GRAPH_USE_APP_CREDENTIALS
 - Click on Certificates:
     - Delete certificate
 - You can validate they are gone with the following commands in the console:
@@ -166,7 +168,9 @@ Keep the existing app-registration credentials and Graph permissions available u
 ### WebApp
 
 - Remove the following App Settings:
-    - AzureAd\_\_ClientCertificates\_\_CertificateDistinguishedNameAzureAd:ClientId
+    - AzureAd__ClientCertificates__CertificateDistinguishedName
+    - AzureAd__ClientId
+    - GRAPH_USE_APP_CREDENTIALS
 
 - Click on Certificates:
     - Delete certificate
