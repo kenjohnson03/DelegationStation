@@ -7,6 +7,7 @@ namespace DelegationStation.Pages
 {
     public partial class Tags
     {
+        [Inject] private Interfaces.IUserMembershipService Membership { get; set; } = default!;
         [CascadingParameter]
         public Task<AuthenticationState>? AuthState { get; set; }
         private System.Security.Claims.ClaimsPrincipal user = new System.Security.Claims.ClaimsPrincipal();
@@ -43,7 +44,6 @@ namespace DelegationStation.Pages
             PageSize = deviceTagDBService.CurrentSearch.pageSize;
             PageNumber = deviceTagDBService.CurrentSearch.pageNumber;
             searchTag.Name = deviceTagDBService.CurrentSearch.name ?? string.Empty;
-            UpdateClaims();
             await GetTags();
         }
 
@@ -53,7 +53,7 @@ namespace DelegationStation.Pages
             {
                 PageNumber = 1;
             }
-            deviceTags = await deviceTagDBService.GetDeviceTagsByPageAsync(groups, PageNumber, PageSize, searchTag.Name);
+            await GetTags();
         }
         private async Task GetTagsSearch()
         {
@@ -100,25 +100,18 @@ namespace DelegationStation.Pages
             await GetTags();
         }
 
-        private void UpdateClaims()
-        {
-            groups = new List<string>();
-
-            var roleClaims = user.Claims.Where(c => c.Type == "http://schemas.microsoft.com/ws/2008/06/identity/claims/role" || c.Type == "roles");
-            roleClaims = roleClaims ?? new List<System.Security.Claims.Claim>();
-            foreach (var c in roleClaims)
-            {
-                groups.Add(c.Value);
-            }
-            userId = user.Claims.Where(c => c.Type == "http://schemas.microsoft.com/identity/claims/objectidentifier").Select(c => c.Value.ToString()).FirstOrDefault() ?? "";
-        }
-
         private async Task GetTags()
         {
             Guid c = Guid.NewGuid();
             userMessage = "";
+            deviceTags = new();
+            deviceCounts.Clear();
+            TotalTags = TotalPages = 0;
             try
             {
+                var verified = await Membership.GetMembershipAsync(user);
+                groups = verified?.ToList() ?? new();
+                if (verified == null) return;
                 TotalTags = await deviceTagDBService.GetDeviceTagCountAsync(groups, searchTag.Name);
                 TotalPages = (int)Math.Ceiling((decimal)TotalTags / PageSize);
 
@@ -162,7 +155,7 @@ namespace DelegationStation.Pages
         private async Task AddTag()
         {
             Guid c = Guid.NewGuid();
-            if (authorizationService.AuthorizeAsync(user, "DelegationStationAdmin").Result.Succeeded == false)
+            if ((await authorizationService.AuthorizeAsync(user, "DelegationStationAdmin")).Succeeded == false)
             {
                 userMessage = $"Error: Not authorized to add tags.\nCorrelation Id: {c.ToString()}";
                 logger.LogError($"{userMessage}\nUser: {userName} {userId}");

@@ -44,6 +44,13 @@ namespace DelegationStation.Pages
 
             try
             {
+                if (!(await authorizationService.AuthorizeAsync(user, "DelegationStationAdmin")).Succeeded)
+                {
+                    role = new Role();
+                    userMessage = "Not authorized to view roles.";
+                    logger.LogWarning("Role query denied for user {UserId}.", userId);
+                    return;
+                }
                 role = await roleDBService.GetRoleAsync(Id);
             }
             catch (Exception e)
@@ -59,7 +66,7 @@ namespace DelegationStation.Pages
         {
             Guid g = Guid.NewGuid();
 
-            if (authorizationService.AuthorizeAsync(user, "DelegationStationAdmin").Result.Succeeded == false)
+            if ((await authorizationService.AuthorizeAsync(user, "DelegationStationAdmin")).Succeeded == false)
             {
                 var message = $"Correlation Id: {g.ToString()}\nUser is not authorized to save roles.";
                 logger.LogInformation($"{message}\nUser: {userName} {userId}");

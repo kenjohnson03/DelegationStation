@@ -1,0 +1,16 @@
+@implements IDisposable
+@using DelegationStation.Interfaces
+@inject IUserMembershipService Membership
+
+@if (!string.IsNullOrEmpty(Membership.Notification))
+{
+    <div class="alert alert-warning" role="alert">@Membership.Notification</div>
+}
+
+@code {
+    protected override void OnInitialized() => Membership.NotificationChanged += OnNotificationChanged;
+
+    private void OnNotificationChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Membership.NotificationChanged -= OnNotificationChanged;
+}

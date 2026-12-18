@@ -7,6 +7,7 @@ namespace DelegationStation.Pages
 {
     public partial class SystemStatus
     {
+        [Inject] private Interfaces.IUserMembershipService Membership { get; set; } = default!;
         [CascadingParameter]
         public Task<AuthenticationState>? AuthState { get; set; }
         private System.Security.Claims.ClaimsPrincipal user = new System.Security.Claims.ClaimsPrincipal();
@@ -30,6 +31,7 @@ namespace DelegationStation.Pages
         private const int DefaultMaxCorpIDsAllowed = 10000;
 
         private bool loading = true;
+        private bool statusLoaded;
         private string errorMessage = string.Empty;
 
         private int MaxCorpIDsAllowed { get; set; } = DefaultMaxCorpIDsAllowed;
@@ -80,8 +82,19 @@ namespace DelegationStation.Pages
 
         protected override async Task OnInitializedAsync()
         {
+            if (AuthState is not null)
+            {
+                user = (await AuthState).User;
+                userName = user.FindFirst("name")?.Value ?? "";
+                userId = user.FindFirst("http://schemas.microsoft.com/identity/claims/objectidentifier")?.Value ?? "";
+            }
             try
             {
+                if (await Membership.GetMembershipAsync(user) == null)
+                {
+                    tagsLoading = false;
+                    return;
+                }
                 MaxCorpIDsAllowed = GetMaxCorpIDsAllowed();
 
                 CorpIDCounter? counter = await corpIdDBService.GetCorpIDCounterAsync();
@@ -92,6 +105,7 @@ namespace DelegationStation.Pages
                 else
                 {
                     CorpIDCount = counter.CorpIDCount;
+                    statusLoaded = true;
                 }
             }
             catch (Exception ex)
@@ -103,19 +117,10 @@ namespace DelegationStation.Pages
             {
                 loading = false;
             }
-            if (AuthState is not null)
-            {
-                var authState = await AuthState;
-                user = authState?.User ?? new System.Security.Claims.ClaimsPrincipal();
-                userName = user.Claims.Where(c => c.Type == "name").Select(c => c.Value.ToString()).FirstOrDefault() ?? "";
-                userId = user.Claims.Where(c => c.Type == "http://schemas.microsoft.com/identity/claims/objectidentifier").Select(c => c.Value.ToString()).FirstOrDefault() ?? "";
-            }
-
             PageSize = deviceTagDBService.CurrentSearch.pageSize;
             PageNumber = deviceTagDBService.CurrentSearch.pageNumber;
             tagSearchName = deviceTagDBService.CurrentSearch.name ?? string.Empty;
             activeTagSearchName = tagSearchName;
-            UpdateClaims();
             await GetTags();
         }
 
@@ -139,8 +144,13 @@ namespace DelegationStation.Pages
             corpIDCounts.Clear();
             unsyncedCounts.Clear();
             userMessage = string.Empty;
+            deviceTags = new();
+            TotalTags = TotalPages = 0;
             try
             {
+                var verified = await Membership.GetMembershipAsync(user);
+                groups = verified?.ToList() ?? new();
+                if (verified == null) return;
                 TotalTags = await deviceTagDBService.GetDeviceTagCountAsync(groups, activeTagSearchName);
                 TotalPages = (int)Math.Ceiling((decimal)TotalTags / PageSize);
 
@@ -239,18 +249,6 @@ namespace DelegationStation.Pages
             return $"{percentage.ToString("0.##")}%";
         }
 
-        private void UpdateClaims()
-        {
-            groups = new List<string>();
-
-            var roleClaims = user.Claims.Where(c => c.Type == "http://schemas.microsoft.com/ws/2008/06/identity/claims/role" || c.Type == "roles");
-            roleClaims = roleClaims ?? new List<System.Security.Claims.Claim>();
-            foreach (var c in roleClaims)
-            {
-                groups.Add(c.Value);
-            }
-            userId = user.Claims.Where(c => c.Type == "http://schemas.microsoft.com/identity/claims/objectidentifier").Select(c => c.Value.ToString()).FirstOrDefault() ?? "";
-        }
         private async Task NextPage()
         {
             if (PageNumber < TotalPages)

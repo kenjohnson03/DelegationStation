@@ -11,6 +11,7 @@
 
 
 @attribute [Authorize]
+<MembershipNotification />
 
 
 
@@ -93,6 +94,6 @@
 
 <DisplayMessage Message="@userMessage" />
 
-<ConfirmMessage MessageBody=@((MarkupString) "This will permanently delete the role and any delegations.") ConfirmAction="@(() => DeleteRole())" @ref="ConfirmDelete" />
+<ConfirmMessage MessageBody=@((MarkupString) "This will permanently delete the role and any delegations.") ConfirmAction="@(async () => await DeleteRole())" @ref="ConfirmDelete" />
 
 

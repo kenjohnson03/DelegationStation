@@ -27,7 +27,7 @@ namespace DelegationStation.Tests.Pages
         /// Minimal IAuthorizationService that authorizes every request. The Devices page calls
         /// authorizationService.AuthorizeAsync(user, tag, DeviceTagOperations.Read) inside AddDevice;
         /// bUnit's AddTestAuthorization() does not satisfy that resource-based operation check.
-        /// The real authorization logic is covered by DeviceTagAuthorizationHandlerTests, so here we
+        /// The real authorization logic is covered by DelegationAuthorizationHandlerTests, so here we
         /// short-circuit it to focus on the duplicate-serial behavior.
         /// </summary>
         private sealed class AlwaysAllowAuthorizationService : IAuthorizationService

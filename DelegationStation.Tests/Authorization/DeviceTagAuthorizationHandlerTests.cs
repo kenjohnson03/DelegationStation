@@ -1,4 +1,4 @@
-﻿using DelegationStation.Authorization;
+using DelegationStation.Authorization;
 using DelegationStationShared.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Infrastructure;
@@ -9,16 +9,16 @@ using System.Security.Claims;
 namespace DelegationStation.Tests.Authorization;
 
 [TestClass]
-public class DeviceTagAuthorizationHandlerTests
+public class DelegationAuthorizationHandlerTests
 {
     [TestMethod]
     [DynamicData(nameof(UpdateActionData))]
     public async Task TestNoDelegation_Delegation_Admin(string name, List<Claim> claims, string defaultGroupId, DeviceTag tag, List<OperationAuthorizationRequirement> requirements, bool shouldPass)
     {
-        // Arrange: Create a DeviceTagAuthorizationHandler
+        // Arrange: Create a DelegationAuthorizationHandler
         var claimsPrincipal = new ClaimsPrincipal(new ClaimsIdentity(claims));
 
-        // Arrange: Create a DeviceTagAuthorizationHandler
+        // Arrange: Create a DelegationAuthorizationHandler
         var context = new AuthorizationHandlerContext(requirements, claimsPrincipal, tag);
         var myConfiguration = new Dictionary<string, string?>
                 {
@@ -30,7 +30,7 @@ public class DeviceTagAuthorizationHandlerTests
             .AddInMemoryCollection(myConfiguration)
             .Build();
 
-        var handler = new DeviceTagAuthorizationHandler(configuration, NullLogger<DeviceTagAuthorizationHandler>.Instance);
+        var handler = new DelegationAuthorizationHandler(configuration, NullLogger<DelegationAuthorizationHandler>.Instance, new TestMembershipService());
 
         // Act: Handle the context
         await handler.HandleAsync(context);
@@ -50,7 +50,7 @@ public class DeviceTagAuthorizationHandlerTests
     [TestMethod]
     public async Task NoDefaultGroupShouldFail()
     {
-        // Arrange: Create a DeviceTagAuthorizationHandler
+        // Arrange: Create a DelegationAuthorizationHandler
         Guid defaultId = Guid.NewGuid();
         string delegatedGroupId = Guid.NewGuid().ToString();
         var claimsPrincipal = new ClaimsPrincipal(new ClaimsIdentity(new List<Claim>
@@ -59,7 +59,7 @@ public class DeviceTagAuthorizationHandlerTests
                         new Claim("http://schemas.microsoft.com/ws/2008/06/identity/claims/role", defaultId.ToString())
                     }));
 
-        // Arrange: Create a DeviceTagAuthorizationHandler
+        // Arrange: Create a DelegationAuthorizationHandler
         List<OperationAuthorizationRequirement> reqs = new List<OperationAuthorizationRequirement>();
 
         reqs.Add(DeviceTagOperations.Read);
@@ -74,7 +74,7 @@ public class DeviceTagAuthorizationHandlerTests
             .AddInMemoryCollection(myConfiguration)
             .Build();
 
-        var handler = new DeviceTagAuthorizationHandler(configuration, NullLogger<DeviceTagAuthorizationHandler>.Instance);
+        var handler = new DelegationAuthorizationHandler(configuration, NullLogger<DelegationAuthorizationHandler>.Instance, new TestMembershipService());
 
         // Act: Handle the context
         await handler.HandleAsync(context);

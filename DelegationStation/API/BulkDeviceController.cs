@@ -16,15 +16,15 @@ namespace DelegationStation.API
         private readonly ILogger _logger;
         private IDeviceDBService _deviceDBService;
         private IDeviceTagDBService _deviceTagDBService;
-        private readonly IConfiguration _config;
         private readonly IAuthorizationService _authorizationService;
-        public BulkDeviceController(IDeviceDBService deviceService, IDeviceTagDBService deviceTagDBService, IConfiguration config, ILogger<BulkDeviceController> logger, IAuthorizationService authorizationService)
+        private readonly IUserMembershipService _membership;
+        public BulkDeviceController(IDeviceDBService deviceService, IDeviceTagDBService deviceTagDBService, ILogger<BulkDeviceController> logger, IAuthorizationService authorizationService, IUserMembershipService membership)
         {
             _logger = logger;
             _deviceDBService = deviceService;
             _deviceTagDBService = deviceTagDBService;
-            _config = config;
             _authorizationService = authorizationService;
+            _membership = membership;
         }
 
         [HttpGet("BulkDevice")]
@@ -39,16 +39,8 @@ namespace DelegationStation.API
                 return BadRequest("Invalid tag id provided");
             }
 
-            List<string> groups = new List<string>();
-            var roleClaims = User.Claims.Where(c => c.Type == "http://schemas.microsoft.com/ws/2008/06/identity/claims/role");
-            roleClaims = roleClaims ?? new List<System.Security.Claims.Claim>();
-            foreach (var c in roleClaims)
-            {
-                groups.Add(c.Value);
-            }
-            Role userRole = new Role();
-            string defaultGroup = _config.GetSection("DefaultAdminGroupObjectId").Value ?? "";
-
+            if (await _membership.GetMembershipAsync(User) == null)
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, Services.UserMembershipService.LookupFailedMessage);
 
             DeviceTag? tag = null;
             try
@@ -66,9 +58,11 @@ namespace DelegationStation.API
                 return BadRequest("Unable to find tag");
             }
 
-            if (_authorizationService.AuthorizeAsync(User, tag, Authorization.DeviceTagOperations.Read).Result.Succeeded == false)
+            if ((await _authorizationService.AuthorizeAsync(User, tag, Authorization.DeviceTagOperations.Read)).Succeeded == false)
             {
-                return new UnauthorizedResult();
+                if (_membership.Notification == Services.UserMembershipService.LookupFailedMessage)
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable, _membership.Notification);
+                return StatusCode(StatusCodes.Status403Forbidden, _membership.Notification ?? "Not authorized to download devices for this tag.");
             }
 
             string fileName = "Devices.csv";

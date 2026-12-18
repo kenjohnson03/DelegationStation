@@ -7,7 +7,7 @@ using DelegationStation.Interfaces;
 namespace DelegationStation.Tests.Pages
 {
     [TestClass]
-    public class SystemStatusTests : Bunit.TestContext
+    public class SystemStatusTests : BunitTestContext
     {
         private static DelegationStation.Interfaces.Fakes.StubIDeviceTagDBService CreateTagService(List<DeviceTag> deviceTags)
         {

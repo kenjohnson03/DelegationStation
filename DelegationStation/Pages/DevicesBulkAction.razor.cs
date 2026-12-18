@@ -25,6 +25,7 @@ namespace DelegationStation.Pages
     }
     public partial class DevicesBulkAction
     {
+        [Inject] private Interfaces.IUserMembershipService Membership { get; set; } = default!;
         [CascadingParameter]
         public Task<AuthenticationState>? AuthState { get; set; }
         private System.Security.Claims.ClaimsPrincipal user = new System.Security.Claims.ClaimsPrincipal();
@@ -62,33 +63,20 @@ namespace DelegationStation.Pages
                 userId = user.Claims.Where(c => c.Type == "http://schemas.microsoft.com/identity/claims/objectidentifier").Select(c => c.Value.ToString()).FirstOrDefault() ?? "";
             }
 
-            UpdateClaims();
             await GetTags();
             pagination.TotalItemCountChanged += (sender, eventArgs) => StateHasChanged();
-        }
-
-        private void UpdateClaims()
-        {
-            groups = new List<string>();
-            var groupClaims = user.Claims.Where(c => c.Type == "http://schemas.microsoft.com/ws/2008/06/identity/claims/role" || c.Type == "roles");
-
-            if (groupClaims == null)
-            {
-                return;
-            }
-
-            foreach (var c in groupClaims)
-            {
-                groups.Add(c.Value);
-            }
         }
 
         private async Task GetTags()
         {
             Guid c = Guid.NewGuid();
             userMessage = string.Empty;
+            deviceTags = new();
             try
             {
+                var verified = await Membership.GetMembershipAsync(user);
+                groups = verified?.ToList() ?? new();
+                if (verified == null) return;
                 deviceTags = await deviceTagDBService.GetDeviceTagsAsync(groups);
             }
             catch (Exception ex)
@@ -331,6 +319,7 @@ namespace DelegationStation.Pages
 
         private async Task UpdateDevices()
         {
+            if (isUpdating) return;
             Guid c = Guid.NewGuid();
             userMessage = string.Empty;
 
@@ -347,37 +336,49 @@ namespace DelegationStation.Pages
                 return;
             }
 
+            await GetTags();
+            if (string.IsNullOrEmpty(userId))
+            {
+                var message = $"Error: User ID not found. {userId}\nCorrelation Id: {c.ToString()}";
+                updateErrors.Add(message);
+                logger.LogError($"{message}\nUser: {userName} {userId}");
+                isUpdating = false;
+                return;
+            }
+
+            if (deviceTags.Any(t => t.Id.ToString() == tagToApply) == false)
+            {
+                var message = $"Error: Tag {tagToApply} not found or no longer accessible.\nCorrelation Id: {c.ToString()}";
+                updateErrors.Add(message);
+                logger.LogError($"{message}\nUser: {userName} {userId}");
+                isUpdating = false;
+                return;
+            }
+
+            DeviceTag? tag;
+            try
+            {
+                tag = await deviceTagDBService.GetDeviceTagAsync(tagToApply);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Unable to retrieve selected bulk-update tag.");
+                updateErrors.Add("Unable to verify selected tag.");
+                isUpdating = false;
+                return;
+            }
+            if (tag == null || !(await authorizationService.AuthorizeAsync(user, tag, Authorization.DeviceTagOperations.BulkUpload)).Succeeded)
+            {
+                var message = $"Error: Unauthorized to apply tag. TagId: {tagToApply}\nCorrelation Id: {c.ToString()}";
+                updateErrors.Add(message);
+                logger.LogError($"{message}\nUser: {userName} {userId}");
+                isUpdating = false;
+                return;
+            }
+
+            // An accepted batch uses this authorization for its entire execution.
             foreach (DeviceBulk device in devices)
             {
-                if (string.IsNullOrEmpty(userId))
-                {
-                    var message = $"Error: User ID not found. {userId}\nCorrelation Id: {c.ToString()}";
-                    updateErrors.Add(message);
-                    logger.LogError($"{message}\nUser: {userName} {userId}");
-                    isUpdating = false;
-                    return;
-                }
-
-                if (deviceTags.Any(t => t.Id.ToString() == tagToApply) == false)
-                {
-                    var message = $"Error: Tag {tagToApply} not found.\nCorrelation Id: {c.ToString()}";
-                    updateErrors.Add(message);
-                    logger.LogError($"{message}\nUser: {userName} {userId}");
-                    isUpdating = false;
-                    return;
-                }
-
-                DeviceTag tag = deviceTags.First(t => t.Id.ToString() == tagToApply);
-
-                if (authorizationService.AuthorizeAsync(user, tag, Authorization.DeviceTagOperations.BulkUpload).Result.Succeeded == false)
-                {
-                    var message = $"Error: Unauthorized to apply tag. TagId: {tag.Id}\nCorrelation Id: {c.ToString()}";
-                    updateErrors.Add(message);
-                    logger.LogError($"{message}\nUser: {userName} {userId}");
-                    isUpdating = false;
-                    return;
-                }
-
                 if (device.Action == DeviceBulkAction.add)
                 {
                     Device d = new Device();

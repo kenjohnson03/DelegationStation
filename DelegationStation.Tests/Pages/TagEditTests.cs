@@ -1,4 +1,4 @@
-﻿using DelegationStation.Pages;
+using DelegationStation.Pages;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.QualityTools.Testing.Fakes;
 using Microsoft.Extensions.Configuration;
@@ -29,6 +29,17 @@ namespace DelegationStation.Tests.Pages
                 authContext.SetPolicies("TagView", "TagUpdate");
 
                 AddDefaultServices(defaultId.ToString());
+                Services.AddAuthorizationCore(options =>
+                {
+                    options.AddPolicy("TagView", policy => policy.Requirements.Add(DeviceTagOperations.Read));
+                    options.AddPolicy("TagUpdate", policy => policy.Requirements.Add(DeviceTagOperations.Update));
+                    options.AddPolicy("TagUpdateActions", policy => policy.Requirements.Add(DeviceTagOperations.UpdateActions));
+                    options.AddPolicy("TagUpdateActionAttributes", policy => policy.Requirements.Add(DeviceTagOperations.UpdateAttributes));
+                    options.AddPolicy("TagUpdateActionSecurityGroups", policy => policy.Requirements.Add(DeviceTagOperations.UpdateSecurityGroups));
+                    options.AddPolicy("TagUpdateActionAdministrativeUnits", policy => policy.Requirements.Add(DeviceTagOperations.UpdateAdministrativeUnits));
+                });
+                Services.AddScoped<IAuthorizationService, DefaultAuthorizationService>();
+                Services.AddScoped<IAuthorizationPolicyProvider, DefaultAuthorizationPolicyProvider>();
 
                 // Act
                 var cut = Render<TagEdit>(parameters => parameters
@@ -424,7 +435,7 @@ namespace DelegationStation.Tests.Pages
 
             //      Add Dependent Services
             Services.AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(configuration);
-            Services.AddSingleton<IAuthorizationHandler, DeviceTagAuthorizationHandler>();
+            Services.AddSingleton<IAuthorizationHandler, DelegationAuthorizationHandler>();
             Services.AddSingleton<IDeviceTagDBService>(fakeDeviceTagDBService);
             Services.AddSingleton<IDeviceDBService>(fakeDeviceDBService);
             Services.AddSingleton<IRoleDBService>(fakeRoleDBService);
@@ -511,7 +522,7 @@ namespace DelegationStation.Tests.Pages
             Services.AddSingleton<IRoleDBService>(fakeRoleDBService);
             Services.AddSingleton<IGraphService>(fakeGraphService);
             Services.AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(configuration);
-            Services.AddSingleton<IAuthorizationHandler, DeviceTagAuthorizationHandler>();
+            Services.AddSingleton<IAuthorizationHandler, DelegationAuthorizationHandler>();
 
         }
     }

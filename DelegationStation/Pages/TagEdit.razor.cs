@@ -66,6 +66,10 @@ namespace DelegationStation.Pages
         private bool displayDeviceTestResult = false;
 
         private int deviceCount = 0;
+        private bool canEditTag;
+        private bool canEditGroups;
+        private bool canEditAdministrativeUnits;
+        private readonly HashSet<AllowedAttributes> displayAttributes = new();
 
 
         protected override async Task OnInitializedAsync()
@@ -83,6 +87,8 @@ namespace DelegationStation.Pages
             }
 
             await GetTag();
+            if (!await AuthorizeTag(Authorization.DeviceTagOperations.Read)) return;
+            await RefreshDisplayPermissions();
 
             if (_tag != null)
             {
@@ -97,6 +103,7 @@ namespace DelegationStation.Pages
         {
             try
             {
+                if (!await AuthorizeTag(Authorization.DeviceTagOperations.Read)) return -1;
                 return await deviceTagDBService.GetDeviceCountByTagIdAsync(tag.Id.ToString());
             }
             catch (Exception ex)
@@ -113,6 +120,11 @@ namespace DelegationStation.Pages
 
             try
             {
+                if (!await AuthorizeTag(Authorization.DeviceTagOperations.Read))
+                {
+                    roles.Clear();
+                    return;
+                }
                 roles = await roleDBService.GetRolesAsync();
             }
             catch (Exception ex)
@@ -163,8 +175,10 @@ namespace DelegationStation.Pages
                         return;
                     }
 
-                    if (!authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.Read).Result.Succeeded)
+                    if (!(await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.Read)).Succeeded)
                     {
+                        _tag = new DeviceTag();
+                        tag = new DeviceTag();
                         var message = $"User {userName} {userId} is not authorized to read Device Tag {Id}.\nCorrelation Id: {c.ToString()}";
                         tagErrorMessage = message;
                         logger.LogError(message);
@@ -185,24 +199,65 @@ namespace DelegationStation.Pages
             StateHasChanged();
         }
 
-        private bool ActionAllowed(DeviceUpdateAction action)
+        private async Task<bool> AuthorizeTag(Microsoft.AspNetCore.Authorization.Infrastructure.OperationAuthorizationRequirement operation)
+        {
+            if ((await authorizationService.AuthorizeAsync(user, _tag, operation)).Succeeded) return true;
+            userMessage = "Error: Not authorized to perform this operation.";
+            logger.LogWarning("Tag operation {Operation} denied for user {UserId}.", operation.Name, userId);
+            return false;
+        }
+
+        private async Task RefreshDisplayPermissions()
+        {
+            canEditTag = (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.Update)).Succeeded;
+            canEditGroups = (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateSecurityGroups)).Succeeded;
+            canEditAdministrativeUnits = (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateAdministrativeUnits)).Succeeded;
+            displayAttributes.Clear();
+            foreach (var attribute in Enum.GetValues<AllowedAttributes>())
+                if (await AttributeAllowed(attribute)) displayAttributes.Add(attribute);
+        }
+
+        private bool CanDisplayAction(DeviceUpdateAction action) => canEditTag || action.ActionType switch
+        {
+            DeviceUpdateActionType.Group => canEditGroups,
+            DeviceUpdateActionType.AdministrativeUnit => canEditAdministrativeUnits,
+            DeviceUpdateActionType.Attribute => Enum.TryParse<AllowedAttributes>(action.Name, out var attribute) && displayAttributes.Contains(attribute),
+            _ => false
+        };
+
+        private async Task RemoveAction(DeviceUpdateAction action)
+        {
+            if (await ActionAllowed(action)) tag.UpdateActions.Remove(action);
+            else
+            {
+                userMessage = "Error: Not authorized to remove this action.";
+                logger.LogWarning("Removing tag action denied for user {UserId}.", userId);
+            }
+        }
+
+        private async Task RemoveDelegation(RoleDelegation delegation)
+        {
+            if (await AuthorizeTag(Authorization.DeviceTagOperations.Update)) tag.RoleDelegations.Remove(delegation);
+        }
+
+        private async Task<bool> ActionAllowed(DeviceUpdateAction action)
         {
             Guid c = Guid.NewGuid();
             userMessage = string.Empty;
 
-            if (authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.Update).Result.Succeeded)
+            if ((await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.Update)).Succeeded)
             {
                 return true;
             }
 
             if (action.ActionType == DeviceUpdateActionType.Group)
             {
-                return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateSecurityGroups).Result.Succeeded;
+                return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateSecurityGroups)).Succeeded;
             }
 
             if (action.ActionType == DeviceUpdateActionType.AdministrativeUnit)
             {
-                return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateAdministrativeUnits).Result.Succeeded;
+                return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateAdministrativeUnits)).Succeeded;
             }
 
             if (action.ActionType == DeviceUpdateActionType.Attribute)
@@ -211,7 +266,7 @@ namespace DelegationStation.Pages
                 {
                     AllowedAttributes attr;
                     Enum.TryParse(action.Name, out attr);
-                    return AttributeAllowed(attr);
+                    return await AttributeAllowed(attr);
                 }
                 catch (Exception ex)
                 {
@@ -225,42 +280,42 @@ namespace DelegationStation.Pages
             return false;
         }
 
-        private bool AttributeAllowed(AllowedAttributes e)
+        private async Task<bool> AttributeAllowed(AllowedAttributes e)
         {
             switch (e)
             {
                 case AllowedAttributes.All:
-                    return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateAllAttributes).Result.Succeeded;
+                    return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateAllAttributes)).Succeeded;
                 case AllowedAttributes.ExtensionAttribute1:
-                    return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute1).Result.Succeeded;
+                    return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute1)).Succeeded;
                 case AllowedAttributes.ExtensionAttribute2:
-                    return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute2).Result.Succeeded;
+                    return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute2)).Succeeded;
                 case AllowedAttributes.ExtensionAttribute3:
-                    return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute3).Result.Succeeded;
+                    return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute3)).Succeeded;
                 case AllowedAttributes.ExtensionAttribute4:
-                    return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute4).Result.Succeeded;
+                    return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute4)).Succeeded;
                 case AllowedAttributes.ExtensionAttribute5:
-                    return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute5).Result.Succeeded;
+                    return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute5)).Succeeded;
                 case AllowedAttributes.ExtensionAttribute6:
-                    return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute6).Result.Succeeded;
+                    return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute6)).Succeeded;
                 case AllowedAttributes.ExtensionAttribute7:
-                    return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute7).Result.Succeeded;
+                    return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute7)).Succeeded;
                 case AllowedAttributes.ExtensionAttribute8:
-                    return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute8).Result.Succeeded;
+                    return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute8)).Succeeded;
                 case AllowedAttributes.ExtensionAttribute9:
-                    return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute9).Result.Succeeded;
+                    return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute9)).Succeeded;
                 case AllowedAttributes.ExtensionAttribute10:
-                    return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute10).Result.Succeeded;
+                    return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute10)).Succeeded;
                 case AllowedAttributes.ExtensionAttribute11:
-                    return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute11).Result.Succeeded;
+                    return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute11)).Succeeded;
                 case AllowedAttributes.ExtensionAttribute12:
-                    return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute12).Result.Succeeded;
+                    return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute12)).Succeeded;
                 case AllowedAttributes.ExtensionAttribute13:
-                    return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute13).Result.Succeeded;
+                    return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute13)).Succeeded;
                 case AllowedAttributes.ExtensionAttribute14:
-                    return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute14).Result.Succeeded;
+                    return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute14)).Succeeded;
                 case AllowedAttributes.ExtensionAttribute15:
-                    return authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute15).Result.Succeeded;
+                    return (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateExtensionAttribute15)).Succeeded;
                 default:
                     return false;
             }
@@ -268,6 +323,7 @@ namespace DelegationStation.Pages
 
         private async Task GetRoleDelegationName(EventArgs? e)
         {
+            if (!await AuthorizeTag(Authorization.DeviceTagOperations.Update)) return;
             Guid c = Guid.NewGuid();
             userMessage = string.Empty;
 
@@ -297,6 +353,7 @@ namespace DelegationStation.Pages
 
         private async Task GetActionSecurityGroupName(EventArgs? e)
         {
+            if (!await AuthorizeTag(Authorization.DeviceTagOperations.UpdateSecurityGroups)) return;
             Guid c = Guid.NewGuid();
             userMessage = string.Empty;
 
@@ -330,13 +387,13 @@ namespace DelegationStation.Pages
             }
         }
 
-        private void AddRoleDelegation()
+        private async Task AddRoleDelegation()
         {
             Guid c = Guid.NewGuid();
             userMessage = string.Empty;
 
             addRoleMessage = "";
-            if (authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.Update).Result.Succeeded == false)
+            if ((await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.Update)).Succeeded == false)
             {
                 var message = $"Error: '{userName}' {userId} attempted to update Tag '{tag.Name}' {tag.Id} without Admin rights.\nCorrelation Id: {c.ToString()}";
                 addRoleMessage = message;
@@ -382,8 +439,14 @@ namespace DelegationStation.Pages
             }
         }
 
-        private void AddDeviceUpdateAction(EditContext editContext)
+        private async Task AddDeviceUpdateAction(EditContext editContext)
         {
+            if (!await ActionAllowed(deviceUpdateAction))
+            {
+                deviceUpdateActionsValidationMessage = "Not authorized to add this action.";
+                logger.LogWarning("Adding tag action denied for user {UserId}.", userId);
+                return;
+            }
             deviceUpdateActionsValidationMessage = "";
             deviceUpdateAction.Name = deviceUpdateAction.Name.Trim();
             deviceUpdateAction.Value = deviceUpdateAction.Value.Trim();
@@ -472,6 +535,7 @@ namespace DelegationStation.Pages
         private async Task Save()
         {
             Guid g = Guid.NewGuid();
+            if (!await AuthorizeTag(Authorization.DeviceTagOperations.UpdateActions)) return;
 
             if (String.IsNullOrEmpty(tag.AllowedUserPrincipalName) == false && IsRegexPatternValid(tag.AllowedUserPrincipalName) == false)
             {
@@ -499,9 +563,9 @@ namespace DelegationStation.Pages
             }
 
             // If the user is not authorized
-            if (authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateSecurityGroups).Result.Succeeded == false &&
-                   authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateAdministrativeUnits).Result.Succeeded == false &&
-                   authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateAttributes).Result.Succeeded == false)
+            if ((await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateSecurityGroups)).Succeeded == false &&
+                   (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateAdministrativeUnits)).Succeeded == false &&
+                   (await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateAttributes)).Succeeded == false)
             {
                 tag = _tag.DeepCopyKeepId();
                 var message = $"Error: '{userName}' {userId} is not authorized to save Tag {tag.Name} {tag.Id}.\nCorrelation Id:{g.ToString()}";
@@ -512,7 +576,7 @@ namespace DelegationStation.Pages
             }
 
             // Update everything if user is an admin
-            if (authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.Update).Result.Succeeded)
+            if ((await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.Update)).Succeeded)
             {
                 try
                 {
@@ -539,11 +603,11 @@ namespace DelegationStation.Pages
             // Parse the user role to identify the activities they can perform
             // No updates to _tag delegation
             // User can update Attributes
-            if (authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateAttributes).Result.Succeeded)
+            if ((await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateAttributes)).Succeeded)
             {
                 foreach (AllowedAttributes attribute in Enum.GetValues(typeof(AllowedAttributes)))
                 {
-                    if (AttributeAllowed(attribute))
+                    if (await AttributeAllowed(attribute))
                     {
                         if (tag.UpdateActions.Where(a => a.Name == attribute.ToString()).Count() > 0 && _tag.UpdateActions.Where(a => a.Name == attribute.ToString()).Count() > 0)
                         {
@@ -562,7 +626,7 @@ namespace DelegationStation.Pages
             }
 
             // User can update Groups
-            if (authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateSecurityGroups).Result.Succeeded)
+            if ((await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateSecurityGroups)).Succeeded)
             {
                 List<DeviceUpdateAction> groupActions = tag.UpdateActions.Where(a => a.ActionType == DeviceUpdateActionType.Group).ToList();
                 _tag.UpdateActions.RemoveAll(a => a.ActionType == DeviceUpdateActionType.Group);
@@ -571,7 +635,7 @@ namespace DelegationStation.Pages
             }
 
             // User can update Administrative Units
-            if (authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateAdministrativeUnits).Result.Succeeded)
+            if ((await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.UpdateAdministrativeUnits)).Succeeded)
             {
                 List<DeviceUpdateAction> administrativeUnitActions = tag.UpdateActions.Where(a => a.ActionType == DeviceUpdateActionType.AdministrativeUnit).ToList();
                 _tag.UpdateActions.RemoveAll(a => a.ActionType == DeviceUpdateActionType.AdministrativeUnit);
@@ -601,6 +665,7 @@ namespace DelegationStation.Pages
 
         private async Task Delete()
         {
+            if (!await AuthorizeTag(Authorization.DeviceTagOperations.Delete)) return;
             // Error correlation Id
             Guid g = Guid.NewGuid();
             userMessage = string.Empty;
@@ -628,7 +693,7 @@ namespace DelegationStation.Pages
             StateHasChanged();
 
             // Check if user is an admin and only then delete the tag
-            if (authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.Delete).Result.Succeeded)
+            if ((await authorizationService.AuthorizeAsync(user, _tag, Authorization.DeviceTagOperations.Delete)).Succeeded)
             {
                 try
                 {
@@ -653,6 +718,7 @@ namespace DelegationStation.Pages
 
         private async Task GetGroupForNewUpdateAction(KeyboardEventArgs e)
         {
+            if (!await AuthorizeTag(Authorization.DeviceTagOperations.UpdateSecurityGroups)) return;
             Guid c = Guid.NewGuid();
             deviceUpdateAction.Name = "Querying for name";
             StateHasChanged();
@@ -680,6 +746,7 @@ namespace DelegationStation.Pages
 
         private async Task UpdateRoleDelegationGroups()
         {
+            if (!await AuthorizeTag(Authorization.DeviceTagOperations.Read)) return;
             Guid c = Guid.NewGuid();
             userMessage = string.Empty;
 
@@ -703,6 +770,7 @@ namespace DelegationStation.Pages
 
         private async Task UpdateUpdateActionGroups()
         {
+            if (!await AuthorizeTag(Authorization.DeviceTagOperations.Read)) return;
             Guid c = Guid.NewGuid();
             userMessage = string.Empty;
 
@@ -768,8 +836,10 @@ namespace DelegationStation.Pages
             deviceUpdateAction.Value = g.Id ?? "";
         }
 
-        private async void SearchSecurityGroups()
+        private async Task SearchSecurityGroups()
         {
+            securityGroupSearchResults.Clear();
+            if (!await AuthorizeTag(Authorization.DeviceTagOperations.UpdateSecurityGroups)) return;
             Guid c = Guid.NewGuid();
             userMessage = string.Empty;
 
@@ -808,11 +878,11 @@ namespace DelegationStation.Pages
             }
         }
 
-        private void SearchSecurityGroupsKeyUp(KeyboardEventArgs e)
+        private async Task SearchSecurityGroupsKeyUp(KeyboardEventArgs e)
         {
             if (e.Key == "Enter")
             {
-                SearchSecurityGroups();
+                await SearchSecurityGroups();
             }
         }
 
@@ -822,8 +892,10 @@ namespace DelegationStation.Pages
             deviceUpdateAction.Value = a.Id ?? "";
         }
 
-        private async void SearchAdministrativeUnits()
+        private async Task SearchAdministrativeUnits()
         {
+            administrativeUnitSearchResults.Clear();
+            if (!await AuthorizeTag(Authorization.DeviceTagOperations.UpdateAdministrativeUnits)) return;
             Guid c = Guid.NewGuid();
             userMessage = string.Empty;
 
@@ -861,16 +933,18 @@ namespace DelegationStation.Pages
             }
         }
 
-        private void SearchAdministrativeUnitsKeyUp(KeyboardEventArgs e)
+        private async Task SearchAdministrativeUnitsKeyUp(KeyboardEventArgs e)
         {
             if (e.Key == "Enter")
             {
-                SearchAdministrativeUnits();
+                await SearchAdministrativeUnits();
             }
         }
 
-        private async void RoleSearchSecurityGroups()
+        private async Task RoleSearchSecurityGroups()
         {
+            roleSecurityGroupSearchResults.Clear();
+            if (!await AuthorizeTag(Authorization.DeviceTagOperations.Update)) return;
             Guid c = Guid.NewGuid();
             userMessage = string.Empty;
 
@@ -955,11 +1029,11 @@ namespace DelegationStation.Pages
             displayUserTestResult = false;
             displayDeviceTestResult = false;
         }
-        private void RoleSearchSecurityGroupsKeyUp(KeyboardEventArgs e)
+        private async Task RoleSearchSecurityGroupsKeyUp(KeyboardEventArgs e)
         {
             if (e.Key == "Enter")
             {
-                RoleSearchSecurityGroups();
+                await RoleSearchSecurityGroups();
             }
         }
 

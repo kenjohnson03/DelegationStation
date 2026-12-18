@@ -2,41 +2,62 @@
 using DelegationStationShared.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Infrastructure;
+using DelegationStation.Interfaces;
 
 namespace DelegationStation.Authorization
 {
 
-    public class DeviceTagAuthorizationHandler :
+    public class DelegationAuthorizationHandler :
         AuthorizationHandler<OperationAuthorizationRequirement, DeviceTag>
     {
         private readonly IConfiguration _configuration;
-        private readonly ILogger<DeviceTagAuthorizationHandler> _logger;
+        private readonly ILogger<DelegationAuthorizationHandler> _logger;
+        private readonly IUserMembershipService _membership;
 
-        public DeviceTagAuthorizationHandler(IConfiguration configuration, ILogger<DeviceTagAuthorizationHandler> logger)
+        public DelegationAuthorizationHandler(IConfiguration configuration, ILogger<DelegationAuthorizationHandler> logger, IUserMembershipService membership)
         {
             _configuration = configuration;
             _logger = logger;
+            _membership = membership;
         }
-        protected override Task HandleRequirementAsync(AuthorizationHandlerContext context,
+        public override async Task HandleAsync(AuthorizationHandlerContext context)
+        {
+            foreach (var requirement in context.PendingRequirements.OfType<AdminGroupRequirement>().ToArray())
+            {
+                var groups = await _membership.GetMembershipAsync(context.User);
+                var adminGroup = _configuration["DefaultAdminGroupObjectId"];
+                if (groups == null)
+                    context.Fail(new AuthorizationFailureReason(this, "Unable to verify current membership"));
+                else if (!string.IsNullOrEmpty(adminGroup) && groups.Contains(adminGroup))
+                    context.Succeed(requirement);
+            }
+            await base.HandleAsync(context);
+        }
+
+        protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context,
                                                        OperationAuthorizationRequirement requirement,
                                                        DeviceTag resource)
+        {
+            var groups = await _membership.GetMembershipAsync(context.User);
+            if (groups == null)
+            {
+                context.Fail(new AuthorizationFailureReason(this, "Unable to verify current membership"));
+                return;
+            }
+            await HandleTagRequirementAsync(context, requirement, resource, groups);
+        }
+
+        private Task HandleTagRequirementAsync(AuthorizationHandlerContext context,
+                                                       OperationAuthorizationRequirement requirement,
+                                                       DeviceTag resource, IReadOnlySet<string> groups)
         {
             // Get the Default Admin Group
             string defaultAdminGroup = _configuration.GetSection("DefaultAdminGroupObjectId").Value ?? "";
             if (string.IsNullOrEmpty(defaultAdminGroup))
             {
-                _logger.LogError("Device Tag Authorization Handler DefaultAdminGroupObjectId not found in configuration");
+                _logger.LogError("Delegation Authorization Handler DefaultAdminGroupObjectId not found in configuration");
                 context.Fail(new AuthorizationFailureReason(this, "Unable to find default admin group"));
                 return Task.CompletedTask;
-            }
-
-            // Get the groups from the user
-            List<string> groups = new List<string>();
-            var roleClaims = context.User.Claims.Where(c => c.Type == "http://schemas.microsoft.com/ws/2008/06/identity/claims/role" || c.Type == "roles");
-            roleClaims = roleClaims ?? new List<System.Security.Claims.Claim>();
-            foreach (var c in roleClaims)
-            {
-                groups.Add(c.Value);
             }
 
             // Check if the user is in the default admin group and if so, succeed

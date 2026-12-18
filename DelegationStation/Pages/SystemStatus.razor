@@ -10,6 +10,7 @@
 @inject IConfiguration configuration
 
 @attribute [Authorize]
+<MembershipNotification />
 
 <h3>System Status</h3>
 
@@ -28,7 +29,7 @@
                 @errorMessage
             </div>
         }
-        else
+        else if (statusLoaded)
         {
             <dl class="row mb-0">
                 <dt class="col-sm-4 d-flex align-items-center">Utilization</dt>

@@ -15,6 +15,7 @@
 
 
 @attribute [Authorize]
+<MembershipNotification />
 
 <h2>Tag Edit</h2>
 
@@ -123,7 +124,7 @@
                                             <td>@r.Role.Name</td>
                                             <td>@r.SecurityGroupName</td>
                                             <td>@r.SecurityGroupId</td>
-                                            <td><button type="button" class="btn btn-danger @(authorizationService.AuthorizeAsync(authContext.User, _tag, Authorization.DeviceTagOperations.Update).Result.Succeeded ? "" : "disabled")" @onclick=@(() => tag.RoleDelegations.Remove(r))><span class="oi oi-trash"></span> Delete</button></td>
+                                            <td><button type="button" class="btn btn-danger" disabled="@(!canEditTag)" @onclick=@(() => RemoveDelegation(r))><span class="oi oi-trash"></span> Delete</button></td>
                                         </tr>
                                     }
                                 </tbody>
@@ -231,9 +232,9 @@
                                             <td>@a.Name</td>
                                             <td>@a.Value</td>
                                             <td>
-                                                @if(ActionAllowed(a))
+                                                @if(CanDisplayAction(a))
                                                 {
-                                                    <button type="button" class="btn btn-danger" @onclick=@(ActionAllowed(a) ? (() => tag.UpdateActions.Remove(a)) : (() => {}))><span class="oi oi-trash"></span> Delete</button>
+                                                    <button type="button" class="btn btn-danger" @onclick=@(() => RemoveAction(a))><span class="oi oi-trash"></span> Delete</button>
                                                 }
                                             </td>
                                         </tr>
@@ -298,7 +299,7 @@
                                                 // Don't show the All attribute
                                                 continue;
                                             }
-                                            else if (AttributeAllowed(t))
+                                            else if (displayAttributes.Contains(t))
                                             {
                                                 <option value="@t">@t</option>
                                             }
@@ -429,7 +430,7 @@
                 <DisplayMessage Message=@securityGroupSearchMessage />
 
                         <button id="SaveButton" class="btn btn-success" type="submit">Save</button>
-                        <button id="DeleteButton" type="button" class="btn btn-danger @(authorizationService.AuthorizeAsync(authContext.User, _tag, Authorization.DeviceTagOperations.Update).Result.Succeeded ? "" : "disabled")" @onclick=@(() => ConfirmDeleteTag())>Delete</button>
+                        <button id="DeleteButton" type="button" class="btn btn-danger" disabled="@(!canEditTag)" @onclick=@(() => ConfirmDeleteTag())>Delete</button>
                         <button class="btn btn-secondary" type="button" @onclick=@(() => nav.NavigateTo("/Tags"))>Exit</button>
                     </Authorized>
                     <NotAuthorized>

@@ -2,6 +2,7 @@
 using DelegationStation.Interfaces;
 using Microsoft.Graph;
 using Microsoft.Graph.Models;
+using Microsoft.Graph.Users.Item.GetMemberGroups;
 using System.Security.Cryptography.X509Certificates;
 
 namespace DelegationStation.Services
@@ -10,6 +11,12 @@ namespace DelegationStation.Services
     {
         private readonly ILogger<GraphService> _logger;
         private GraphServiceClient _graphClient;
+
+        internal GraphService(GraphServiceClient graphClient, ILogger<GraphService> logger)
+        {
+            _graphClient = graphClient;
+            _logger = logger;
+        }
 
         public GraphService(IConfiguration configuration, ILogger<GraphService> logger, IHostEnvironment env)
         {
@@ -79,6 +86,21 @@ namespace DelegationStation.Services
 
 
             }
+        }
+
+        public async Task<IReadOnlySet<string>> GetUserSecurityGroupsAsync(string userId)
+        {
+            var response = await _graphClient.Users[userId].GetMemberGroups
+                .PostAsGetMemberGroupsPostResponseAsync(new GetMemberGroupsPostRequestBody
+                {
+                    SecurityEnabledOnly = true
+                })
+                ?? throw new InvalidOperationException("Graph returned no membership response.");
+
+            if (response.Value == null || response.Value.Any(id => !Guid.TryParse(id, out _)))
+                throw new InvalidOperationException("Graph returned an incomplete membership response.");
+
+            return new HashSet<string>(response.Value, StringComparer.OrdinalIgnoreCase);
         }
 
         public async Task<string> GetSecurityGroupName(string groupId)

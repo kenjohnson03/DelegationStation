@@ -35,6 +35,13 @@ namespace DelegationStation.Pages
             Guid c = Guid.NewGuid();
             try
             {
+                if (!(await authorizationService.AuthorizeAsync(user, "DelegationStationAdmin")).Succeeded)
+                {
+                    roles.Clear();
+                    userMessage = "Not authorized to view roles.";
+                    logger.LogWarning("Role query denied for user {UserId}.", userId);
+                    return;
+                }
                 roles = await roleDBService.GetRolesAsync();
             }
             catch (Exception ex)
@@ -49,12 +56,13 @@ namespace DelegationStation.Pages
             }
         }
 
-        private void RemoveRole(Role role)
+        private async Task RemoveRole(Role role)
         {
             Guid c = Guid.NewGuid();
 
-            if (authorizationService.AuthorizeAsync(user, "DelegationStationAdmin").Result.Succeeded == false)
+            if ((await authorizationService.AuthorizeAsync(user, "DelegationStationAdmin")).Succeeded == false)
             {
+                roles.Clear();
                 string message = $"Error deleting role {deleteRole.Name}.\nCorrelation Id: {c.ToString()}. Insufficient access.";
                 logger.LogError($"{message}\nUser: {userName} {userId}");
                 userMessage = message;
@@ -64,7 +72,7 @@ namespace DelegationStation.Pages
             Show();
         }
 
-        private void DeleteRole()
+        private async Task DeleteRole()
         {
             Guid c = Guid.NewGuid();
             if (deleteRole.Id == Guid.Empty)
@@ -72,8 +80,9 @@ namespace DelegationStation.Pages
                 return;
             }
 
-            if (authorizationService.AuthorizeAsync(user, "DelegationStationAdmin").Result.Succeeded == false)
+            if ((await authorizationService.AuthorizeAsync(user, "DelegationStationAdmin")).Succeeded == false)
             {
+                roles.Clear();
                 string message = $"Error deleting role {deleteRole.Name}.\nCorrelation Id: {c.ToString()}. Insufficient access.";
                 logger.LogError($"{message}\nUser: {userName} {userId}");
                 userMessage = message;
@@ -82,7 +91,7 @@ namespace DelegationStation.Pages
 
             try
             {
-                roleDBService.DeleteRoleAsync(deleteRole);
+                await roleDBService.DeleteRoleAsync(deleteRole);
                 roles.Remove(deleteRole);
                 string message = $"Correlation Id: {c.ToString()}\nRole {deleteRole.Name} deleted successfully";
                 userMessage = "";

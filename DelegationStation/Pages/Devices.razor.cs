@@ -10,6 +10,7 @@ namespace DelegationStation.Pages
 {
     public partial class Devices : IDisposable
     {
+        [Inject] private Interfaces.IUserMembershipService Membership { get; set; } = default!;
         [CascadingParameter]
         public Task<AuthenticationState>? AuthState { get; set; }
         private System.Security.Claims.ClaimsPrincipal user = new System.Security.Claims.ClaimsPrincipal();
@@ -77,8 +78,6 @@ namespace DelegationStation.Pages
                 userId = user.Claims.Where(c => c.Type == "http://schemas.microsoft.com/identity/claims/objectidentifier").Select(c => c.Value.ToString()).FirstOrDefault() ?? "";
             }            
 
-            UpdateClaims();
-            await GetTags();
             await GetDevices();
 
         }
@@ -135,35 +134,30 @@ namespace DelegationStation.Pages
             }
         }
 
-        private void UpdateClaims()
+        private async Task<bool> RefreshMembership()
         {
-            groups = new List<string>();
-            var groupClaims = user.Claims.Where(c => c.Type == "http://schemas.microsoft.com/ws/2008/06/identity/claims/role" || c.Type == "roles");
-
-            if (groupClaims == null)
-            {
-                return;
-            }
-
-            foreach (var c in groupClaims)
-            {
-                groups.Add(c.Value);
-            }
+            var verified = await Membership.GetMembershipAsync(user);
+            groups = verified?.ToList() ?? new();
+            return verified != null;
         }
 
-        private async Task GetTags()
+        private async Task<bool> GetTags()
         {
             Guid c = Guid.NewGuid();
             userMessage = new MarkupString("");
+            deviceTags = new();
 
             try
             {
+                if (!await RefreshMembership()) return false;
                 deviceTags = await deviceTagDBService.GetDeviceTagsAsync(groups);
+                return true;
             }
             catch (Exception ex)
             {
                 userMessage = (MarkupString)$"Error retrieving tags.\nCorrelation Id: {c.ToString()}";
                 logger.LogError($"{userMessage}\n{ex.Message}\nUser: {userName} {userId}");
+                return false;
             }
         }
         private List<string> GetMatchingTags()
@@ -190,11 +184,14 @@ namespace DelegationStation.Pages
         {
             Guid c = Guid.NewGuid();
             userMessage = new MarkupString("");
+            devices = new();
+            TotalDevices = TotalPages = 0;
             // Default mode: clear any active search state
             isSearchActive = false;
             activeSearchDevice = new Device();
             try
             {
+                if (!await GetTags()) return;
                 // Fetch total device count to compute total pages for pagination                
                 TotalDevices = await deviceDBService.GetDeviceSearchCountAsync(
                     groups, activeSearchDevice);
@@ -220,9 +217,12 @@ namespace DelegationStation.Pages
             Guid c = Guid.NewGuid();
             userMessage = new MarkupString("");
             devicesLoading = true;
-            searchDevice.Tags = GetMatchingTags();
+            devices = new();
+            TotalDevices = TotalPages = 0;
             try
-            {                
+            {
+                if (!await GetTags()) return;
+                searchDevice.Tags = GetMatchingTags();
                 // Reset to page 1 whenever a new search is initiated
                 PageNumber = 1;
                 isSearchActive = true;
@@ -271,8 +271,13 @@ namespace DelegationStation.Pages
             if (isSearchActive)
             {
                 Guid c = Guid.NewGuid();
+                devices = new();
+                TotalDevices = TotalPages = 0;
                 try
                 {
+                    if (!await GetTags()) return;
+                    TotalDevices = await deviceDBService.GetDeviceSearchCountAsync(groups, activeSearchDevice);
+                    TotalPages = (int)Math.Ceiling((decimal)TotalDevices / pageSize);
                     // Fetch only the requested page of search results
                     devices = await deviceDBService.GetDevicesSearchAsync(
                         groups, activeSearchDevice, pageSize, PageNumber - 1);
@@ -307,7 +312,6 @@ namespace DelegationStation.Pages
                     tag.Id, tag.Name, tag.DeviceNameRegex, newDevice.SerialNumber);
                 var authRequest = await authorizationService.AuthorizeAsync(user, tag, Authorization.DeviceTagOperations.Read);
                 if (!authRequest.Succeeded)
-                    //if (!authorizationService.AuthorizeAsync(user, tag, Authorization.DeviceTagOperations.Read).Result.Succeeded)
                 {
                     userMessage = (MarkupString)$"Error: Not authorized to add devices to tag {tag.Id} {tag.Name}.\nCorrelation Id: {c.ToString()}";
                     logger.LogError("Authorization failed: User not authorized to add devices to tag {TagId} ({TagName}). CorrelationId: {CorrelationId}, User: {UserName} {UserId}",
@@ -390,6 +394,22 @@ namespace DelegationStation.Pages
 
             try
             {
+                var authorized = false;
+                foreach (var tagId in deleteDevice.Tags)
+                {
+                    var tag = await deviceTagDBService.GetDeviceTagAsync(tagId);
+                    if (tag != null && (await authorizationService.AuthorizeAsync(user, tag, Authorization.DeviceTagOperations.Read)).Succeeded)
+                    {
+                        authorized = true;
+                        break;
+                    }
+                }
+                if (!authorized)
+                {
+                    userMessage = (MarkupString)"Not authorized to delete this device.";
+                    logger.LogWarning("Device deletion denied for user {UserId}.", userId);
+                    return;
+                }
                 await deviceDBService.MarkDeviceToDeleteAsync(deleteDevice);
                 string message = $"Correlation Id: {c.ToString()}\nDevice {deleteDevice.Make} {deleteDevice.Model} {deleteDevice.SerialNumber} deleted successfully";
                 //userMessage = "";

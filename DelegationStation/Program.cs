@@ -71,7 +71,7 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("TagUpdateActionAdministrativeUnits", policy =>
         policy.Requirements.Add(DeviceTagOperations.UpdateAdministrativeUnits));
     options.AddPolicy("DelegationStationAdmin", policy =>
-        policy.RequireRole(defaultAdminGroup));
+        policy.Requirements.Add(new AdminGroupRequirement()));
     options.FallbackPolicy = new AuthorizationPolicyBuilder()
         .RequireAuthenticatedUser()
         .Build();
@@ -85,7 +85,10 @@ builder.Services.AddScoped<HelpNotificationService>();
 builder.Services.AddSingleton<IReleaseNotesService, ReleaseNotesService>();
 builder.Services.AddSingleton<IFaqService, FaqService>();
 builder.Services.AddSingleton<IMaintenanceBannerService, MaintenanceBannerService>();
-builder.Services.AddSingleton<IAuthorizationHandler, DeviceTagAuthorizationHandler>();
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddScoped<IUserMembershipService, UserMembershipService>();
+builder.Services.AddScoped<IAuthorizationHandler, DelegationAuthorizationHandler>();
 builder.Services.AddSingleton<IDeviceTagDBService, DeviceTagDBService>();
 builder.Services.AddSingleton<IDeviceDBService, DeviceDBService>();
 builder.Services.AddSingleton<IGraphService, GraphService>();
