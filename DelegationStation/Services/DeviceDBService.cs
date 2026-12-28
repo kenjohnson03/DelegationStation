@@ -79,7 +79,7 @@ namespace DelegationStation.Services
         public async Task<Device?> GetDeviceAsync(string make, string model, string serialNumber)
         {
             List<Device> devices = new List<Device>();
-            QueryDefinition q = new QueryDefinition("SELECT * FROM d WHERE d.Type = \"Device\" AND d.SerialNumber = @serial AND d.Make = @make AND d.Model = @model");
+            QueryDefinition q = new QueryDefinition("SELECT * FROM d WHERE d.Type = \"Device\" AND STRINGEQUALS(d.SerialNumber, @serial, true) AND STRINGEQUALS(d.Make, @make, true) AND STRINGEQUALS(d.Model, @model, true)");
             q.WithParameter("@serial", serialNumber);
             q.WithParameter("@make", make);
             q.WithParameter("@model", model);

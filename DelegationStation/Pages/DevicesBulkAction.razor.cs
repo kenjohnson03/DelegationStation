@@ -312,6 +312,13 @@ namespace DelegationStation.Pages
                     }
                 }
             }
+            if (devices.Count == 0 && fileError.Count == 0)
+            {
+                var message = $"No valid device rows were found in the uploaded CSV. Check that the file contains device data rows, not just a header, and review any validation errors.\nCorrelation Id: {c.ToString()}";
+                fileError.Add(message);
+                logger.LogWarning($"{message}\nUser: {userName} {userId}");
+            }
+
             loadedDevices = devices.AsQueryable();
             isLoading = false;
         }
