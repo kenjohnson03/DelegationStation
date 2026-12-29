@@ -17,7 +17,7 @@
 
   <ItemGroup>
     <PackageReference Include="bunit" Version="2.9.0" />
-    <PackageReference Include="Microsoft.AspNetCore.Components.QuickGrid" Version="10.0.3" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.QuickGrid" Version="10.0.16" />
     <PackageReference Include="Microsoft.NET.Sdk.Razor" Version="3.1.32" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
     <PackageReference Include="Microsoft.QualityTools.Testing.Fakes" Version="18.1.1" />
@@ -30,6 +30,9 @@
 
     <!-- Adding to resolve conflicting versions -->
     <PackageReference Include="System.Security.Permissions" Version="10.0.3" />
+
+    <!-- Adding to resolve vulnerable transitive library -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
