@@ -699,7 +699,7 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
         [InlineData("DeviceQuery")]
         public async Task Run_WhenCanceledAtCheckpoint_StopsWithoutAddingAndReleasesOwnReservation(string checkpoint)
         {
-            SetSyncEnabled(batchSize: 2);
+            SetSyncEnabled();
             using var cts = new CancellationTokenSource();
             var firstDevice = MakeDevice();
             var db = MakeSyncDb(
@@ -797,7 +797,7 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
         public async Task Run_WhenCanceledDuringGraphAdd_FinishesDeviceAndCommitsNetAdditions(
             bool rollback, DeleteCorpIdResult rollbackResult, int expectedCount)
         {
-            SetSyncEnabled(batchSize: 2);
+            SetSyncEnabled();
             using var cts = new CancellationTokenSource();
             var firstDevice = MakeDevice();
             var secondDevice = MakeDevice(serial: "SN002");
@@ -853,7 +853,7 @@ namespace CorporateIdentifierSync.Tests.AddNewDevicesTests
         [Fact]
         public async Task Run_WhenRollbackThrows_CommitsCompletedAdditionAndReleasesReservation()
         {
-            SetSyncEnabled(batchSize: 2);
+            SetSyncEnabled();
             var db = MakeSyncDb(syncingDevices: new List<Device> { MakeDevice() });
             db.OnUpdateDevice = _ => throw new CosmosException(
                 "not found", HttpStatusCode.NotFound, 0, "act", 0.0);
