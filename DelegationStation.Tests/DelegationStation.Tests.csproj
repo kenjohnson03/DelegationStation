@@ -19,17 +19,17 @@
     <PackageReference Include="bunit" Version="2.9.0" />
     <PackageReference Include="Microsoft.AspNetCore.Components.QuickGrid" Version="10.0.16" />
     <PackageReference Include="Microsoft.NET.Sdk.Razor" Version="3.1.32" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageReference Include="Microsoft.QualityTools.Testing.Fakes" Version="18.1.1" />
-    <PackageReference Include="MSTest.TestAdapter" Version="4.3.3" />
-    <PackageReference Include="MSTest.TestFramework" Version="4.3.3" />
-    <PackageReference Include="coverlet.collector" Version="10.0.1">
+    <PackageReference Include="MSTest.TestAdapter" Version="4.5.3" />
+    <PackageReference Include="MSTest.TestFramework" Version="4.5.3" />
+    <PackageReference Include="coverlet.collector" Version="10.1.1">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
 
     <!-- Adding to resolve conflicting versions -->
-    <PackageReference Include="System.Security.Permissions" Version="10.0.3" />
+    <PackageReference Include="System.Security.Permissions" Version="11.0.1" />
 
     <!-- Adding to resolve vulnerable transitive library -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
