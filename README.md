@@ -5,6 +5,7 @@
 - [Usage](#usage)
 - [Dependencies](#dependencies)
 	- [CosmosDB](#cosmosdb)
+    - [Database-backed system settings](#database-backed-system-settings)
 	- [Azure AD Configuration](#azure-ad-configuration)
 	  - [Groups and Administrative Units](#groups-and-administrative-units)
 	  - [Managed Identity Setup](#managed-identity-setup)
@@ -51,14 +52,14 @@ This repository contains 4 applications:
   * Cleanup function:  Cleans up old DB entries related to the hand-off between the UpdateDevices and StragglerHandler functions 
 * (WIP) InTuneEnrollment function app
 
-The repository also includes a supporting WebJob used during deployment:
+The repository also includes supporting WebJobs used during deployment:
 * **SeedCorpIDCounter** (triggered WebJob): one-time job that seeds an initial `CorpIDCounter` document required by CorporateIdentifierSync. See [`SeedCorpIDCounter/README.md`](SeedCorpIDCounter/README.md).
+* **SeedSystemSettings** (triggered WebJob): creates initial system settings from existing environment variables and defaults, only when no settings document exists. See [`SeedSystemSettings/README.md`](SeedSystemSettings/README.md).
 
-These applications can be deployed into Azure App Services (Windows or Linux) or Container Instances via Azure CLI, Visual Studio, or GitHub Actions.
 
-Software is currently built on .NET8 and function apps are using isolated worker model.
+Software is currently built on .NET10.  These applications can be deployed into Azure App Services (Windows or Linux) or Container Instances via Azure CLI, Visual Studio, or GitHub Actions.
 
-**Upgrading an existing deployment?** See [`SPECIAL_INSTRUCTIONS.md`](SPECIAL_INSTRUCTIONS.md) for the 2.4 non-managed-identity upgrade steps, [`SPECIAL_INSTRUCTIONS_MANAGED_IDENTITY.md`](SPECIAL_INSTRUCTIONS_MANAGED_IDENTITY.md) to transition an existing deployment to managed identity, and the [`SpecialInstructions`](SpecialInstructions) folder for archived release-specific instructions.
+**Upgrading an existing deployment?** See [`SPECIAL_INSTRUCTIONS.md`](SPECIAL_INSTRUCTIONS.md) for upgrade steps for the latest release, [`SPECIAL_INSTRUCTIONS_MANAGED_IDENTITY.md`](SPECIAL_INSTRUCTIONS_MANAGED_IDENTITY.md) to transition an existing deployment to managed identity, and the [`SpecialInstructions`](SpecialInstructions) folder for archived release-specific instructions.
 
 ## Dependencies
 
@@ -72,9 +73,26 @@ The software utilizes a CosmosDB to maintain application data.
 
  *Note:  You can use a different  DB and Container name, but you will need to update related configuration values for each of the apps.*
 
- ### Azure AD Configuration
+### Database-backed system settings
 
- #### Groups and Administrative Units
+The following settings are populated in the database by the SeedSystemSettings webjob.  
+Once created, these values can be updated through the administrator-only **System Settings** page. 
+
+| Setting Name | Default Value | Description | Used By |
+|---|---|---|---|
+| `MaxCorpIdsAllowed` | 10000 | Maximum Corporate Identifiers allowed; must be positive. | WebApp, CorpIDSync function |
+| `CorpIdWarningThresholdPercent` | 90 | Utilization warning threshold, from 1 to 100 percent. | WebApp, CorpIDSync function (CorpIDAudit) |
+| `MaxCorpIdRetries` | 10 | Retry limit before repeated Corporate Identifier sync failures mark a device as Failed. | CorpIDSync function (AddNewDevices) |
+| `AddNewDeviceBatchSize` | 5000 | Batch size used by AddNewDevices to process new devices in a run.  The same batch size is used for syncing devices and non-syncing devices. | CorpIDSync function (AddNewDevices) |
+| `ReconcileSyncBatchSize` | 1000 | Batch size used by ReconcileSyncState to process devices in tags where the sync setting has recently been enabled/disabled..  The same batch size is used for syncing devices and un-syncing devices.  (So up to 2000 devices total) | CorpIDSync function (ReconcileSyncState) |
+| `ConfirmSyncIntervalHours` | 24 | ConfirmSync will only check sync status of devices that have not been check in at least this many hours.  When set to 0, checks all devices.  The System Settings page accepts 0-8760 hours (up to 365 days). | CorpIDSync function (ConfirmSync) |
+| `ExpireProcessedAfterDays` | 180 | Processed-device expiration period in days; expiration is not yet implemented. | None yet |
+| `ExpireUnprocessedAfterDays` | 180 | Unprocessed-device expiration period in days; expiration is not yet implemented. | None yet |
+
+
+### Azure AD Configuration
+
+#### Groups and Administrative Units
 * Create a Security Group that will contain all the Adminstrative Users. (The GUID of this group will be used in the configuration of the webapp.)
 * (Optional) Create an Administrative Unit that will contain all the groups that the application will be able to assign devices to.  This supports the most secure configuration.  Alternatives are mentioned below.
  
@@ -371,8 +389,9 @@ Use this setting when using managed-identity based authentication to CosmosDB.  
 <b>"COSMOS_CONTAINER_NAME" : ""</b><br/>
 (Optional) The name of the Cosmos DB container. Default is "DeviceData"
 
-<b>"MAX_CORPIDS_ALLOWED": "10000"</b><br/>
-(Optional) The maximum number of Corporate Identifiers used by the System Status page to display utilization and available capacity. Default is 10000. Set this to the same value configured on the CorporateIdentifierSync Function App.
+Corporate Identifier capacity and warning percentage for System Status are
+configured through [database-backed system settings](#database-backed-system-settings),
+not Web Application environment variables.
 
 <b>"APPLICATIONINSIGHTS_CONNECTION_STRING": ""</b><br/>
 The connection string for the Application Insights resource used by the Web App's telemetry. This setting already existed before 2.4.
@@ -581,23 +600,17 @@ Will look under CurrentUser\my store for the certificate with the distinguished 
 The URL of the graph instance you will be connecting to. 
 For example, "https://graph.microsoft.com/"
 
-<b>"SyncIntervalHours":  "24"</b><br/>
-Amount of time to pass before checking that a device is still synced.  For example, "24" will pull all devices with a sync time older than Now-24 hours.
+Batch sizes and the confirm sync interval are configured on the System Settings
+page as `AddNewDeviceBatchSize` (initially 5000), `ReconcileSyncBatchSize` (initially
+1000), and `ConfirmSyncIntervalHours` (initially 24). For example, a 24-hour
+interval checks devices last synced more than 24 hours ago.
 
-<b>"AddDeviceBatchSize": "5000"</b><br/>
-(Optional) Amount of devices the AddDevices function will attempt to add in a single batch.  Default is 5000, which is estimated to run 15 minutes, but can be set lower if you are having issues with the function timing out.
+Corporate Identifier capacity and audit warning percentage are configured through
+[database-backed system settings](#database-backed-system-settings), not Function
+App environment variables.
 
-<b>"ReconcileSyncBatchSize": "1000"</b><br/>
-(Optional) Number of devices the **ReconcileSyncState** function processes per batch. Default is 1000.
-
-<b>"MAX_CORPIDS_ALLOWED": "10000"</b><br/>
-(Optional) The maximum number of Corporate Identifiers allowed in the tenant. The Add/ConfirmSync/Audit/Reconcile functions use this as a cap to avoid exceeding tenant limits. Default is 10000.
-
-<b>"MAX_CORPID_RETRIES": "10"</b><br/>
-(Optional) Number of times the AddDevices function will retry adding a device to Corporate Identifiers before marking it as Failed. Default is 10.
-
-<b>"CORPID_WARNING_THRESHOLD_PERCENT": "90"</b><br/>
-(Optional) Usage percentage (of `MAX_CORPIDS_ALLOWED`) at which the CorpIDAudit function logs a warning. Valid range is 1-100; values outside the range are clamped. Default is 90.
+The maximum Corporate Identifier retry count is also managed on the System
+Settings page (`MaxCorpIdRetries`), not through `MAX_CORPID_RETRIES` at runtime.
 
 <b>"GRAPH_USE_APP_CREDENTIALS": "true"</b><br/>
 (Optional) Set to `true` to authenticate to Graph using the configured app-registration certificate or client secret instead of managed identity, both locally and in Azure (under `Values` in `local.settings.json` for local functions). Development also uses app-registration authentication, even when the flag is unset or `false`. Managed identity is used for both v1.0 and beta Graph clients only when the host environment is not Development and the flag is unset or `false`. Keep production function apps in Production and use this flag instead of changing their environment.

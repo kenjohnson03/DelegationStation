@@ -14,6 +14,9 @@ namespace CorporateIdentifierSync.Tests.CorpIdCapacityManagerTests
     /// </summary>
     internal class FakeCosmosDbService : ICosmosDbService
     {
+        public Task<SystemSettings> GetSystemSettingsAsync() => throw new NotImplementedException();
+        public Task<int> GetMaxCorpIdsAllowedAsync() => throw new NotImplementedException();
+
         public CorpIDCounter Counter { get; set; } = new CorpIDCounter(0);
 
         public Task<CorpIDCounter> GetCorpIDCounter() => Task.FromResult(Counter);

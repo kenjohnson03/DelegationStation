@@ -5,12 +5,57 @@ using Microsoft.QualityTools.Testing.Fakes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.AspNetCore.Http;
 using DelegationStationShared.Enums;
+using DelegationStation.Shared;
+using Microsoft.AspNetCore.Components;
 
 namespace DelegationStation.Tests.Pages
 {
     [TestClass]
     public class RoleTests : BunitTestContext
     {
+        [DataTestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void RolesRouteShouldOnlyInitializeForAdmins(bool isAdmin)
+        {
+            var authContext = this.AddAuthorization();
+            authContext.SetAuthorized("TEST USER");
+            if (isAdmin)
+            {
+                authContext.SetPolicies("DelegationStationAdmin");
+            }
+
+            int readCalls = 0;
+            Services.AddSingleton<IRoleDBService>(
+                new DelegationStation.Interfaces.Fakes.StubIRoleDBService
+                {
+                    GetRolesAsync = () =>
+                    {
+                        readCalls++;
+                        return Task.FromResult(new List<Role> { new Role { Name = "testRole" } });
+                    }
+                });
+            Services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+            ComponentFactories.AddStub<MaintenanceBanner>();
+            ComponentFactories.AddStub<NavMenu>();
+            ComponentFactories.AddStub<LoginDisplay>();
+            Services.GetRequiredService<NavigationManager>().NavigateTo("/Roles");
+
+            var cut = Render<DelegationStation.App>();
+
+            cut.WaitForAssertion(() =>
+            {
+                Assert.AreEqual(isAdmin ? 1 : 0, readCalls);
+                Assert.AreEqual(isAdmin, cut.Markup.Contains("testRole"));
+                if (!isAdmin)
+                {
+                    Assert.AreEqual("You are not authorized to view this page.",
+                        cut.Find(".alert-danger[role='alert']").TextContent.Trim());
+                    Assert.AreEqual(0, cut.FindAll("button").Count);
+                }
+            });
+        }
+
         [TestMethod]
         public void RolesShouldRender()
         {
