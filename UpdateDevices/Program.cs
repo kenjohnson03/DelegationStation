@@ -19,7 +19,8 @@ namespace UpdateDevices
 
             builder.Services.AddApplicationInsightsTelemetryWorkerService(options =>
             {
-                options.EnableAdaptiveSampling = false;
+                // No sampling, keep all logs
+                options.SamplingRatio = 1.0f;
             });
             builder.Services.ConfigureFunctionsApplicationInsights();
             builder.Services.AddSingleton<ICosmosDbService, CosmosDbService>();
